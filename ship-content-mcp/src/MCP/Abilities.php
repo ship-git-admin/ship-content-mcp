@@ -50,9 +50,9 @@ final class Abilities {
 	public const STEPS = array(
 		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。次に get-acf-schema で入力欄を読む（参考にする記事は search-posts・get-post）。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てに合わせる。元の資料（ほかのサイトの記事など）の組み立ては写さず、事実だけを使う。',
 		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
-		'3. 写真・画像があれば、1枚ずつメディアに登録する。誰でも開ける写真の URL があれば import-image-url。手元のファイルは get-upload-url（返ってきた curl を実行）。コマンドでネットワークにつなげないときは prepare-upload → upload-chunk → finish-upload（返事の how_to_send のコマンドの出力をそのまま渡す。base64 を自分で書き写さない）。返った attachment_id を、画像の欄や featured_media に入れる。うまくいかないときは、この返事の meta.photos（写真の出どころ別の手順・取り込めないとき）に従う。',
-		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する）。既にある下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
-		'5. 保存した後は get-post で読み戻す。',
+		'3. 写真・画像があれば、1枚ずつメディアに登録する。制作方針に写真の加工（仕上げ・青空・電線・個人情報のマスキングなど）が書いてあるときは、URL のある写真も手元に保存して、方針どおりに加工し、加工の後の写真を1枚ずつ開いて確かめてから get-upload-url で登録する（import-image-url は、加工しない写真だけに使う）。加工できない環境なら元の写真のまま登録し、加工できなかった写真と理由を報告に書く。加工しない写真で、誰でも開ける写真の URL があれば import-image-url。手元のファイルは get-upload-url（返ってきた curl を実行）。コマンドでネットワークにつなげないときは prepare-upload → upload-chunk → finish-upload（返事の how_to_send のコマンドの出力をそのまま渡す。base64 を自分で書き写さない）。返った attachment_id を、画像の欄や featured_media に入れる。うまくいかないときは、この返事の meta.photos（写真の出どころ別の手順・取り込めないとき）に従う。',
+		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
+		'5. 保存した後は get-post（data.view）で読み戻し、制作方針の「保存の前の確かめ」（書いてあれば）を1項目ずつ下書きと照らす。返事の warnings（表記など）も見る。合わない所は update-draft で直し、もう一度読み戻す。全部の項目を確かめてから、制作方針が報告に求めること（元の資料の情報の一覧・文字数・写真の一覧など）を付けて報告する。',
 		'ツールが見つからない・使えないときも、WordPress の管理画面・ログイン・ブラウザで代わりをしない。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中ではつなぎ直せないので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（トークンは AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
 	);
@@ -889,7 +889,7 @@ final class Abilities {
 		if ( ! $given ) {
 			$out['warnings'][] = '保存（create-draft・update-draft）には policy_version が要ります（今の制作方針は版 ' . Policies::version() . '。list-post-types の data.creation_policy）。';
 		}
-		$out['warnings'] = array_merge( $out['warnings'], self::taxonomy_warnings( (string) ( $draft['post_type'] ?? '' ), (int) ( $draft['post_id'] ?? 0 ), $draft ) );
+		$out['warnings'] = array_merge( $out['warnings'], self::taxonomy_warnings( (string) ( $draft['post_type'] ?? '' ), (int) ( $draft['post_id'] ?? 0 ), $draft ), self::notation_warnings( (string) ( $draft['post_type'] ?? '' ), $draft ) );
 		return $out;
 	}
 
@@ -963,6 +963,36 @@ final class Abilities {
 		return $out;
 	}
 
+	/** 保存（create-draft・update-draft）の返事に付ける、次にすること（0.9.24）。 */
+	public const NEXT_AFTER_SAVE = '保存できました。報告の前に、get-post（data.view）で読み戻し、制作方針の「保存の前の確かめ」（書いてあれば）を1項目ずつ下書きと照らしてください。warnings も見て、合わない所は update-draft で直し、もう一度読み戻してから報告します。';
+
+	/**
+	 * 制作方針の「そろえる表記」に合わない言葉を知らせる（0.9.24。止めない）。
+	 *
+	 * @param array<string,mixed> $in 送られた中身（タイトル・ACF の値・changes など。文字列をすべて見る）
+	 * @return list<string>
+	 */
+	public static function notation_warnings( string $post_type, array $in ): array {
+		$pairs = Policies::notation_pairs( $post_type );
+		if ( array() === $pairs ) {
+			return array();
+		}
+		$texts = array();
+		array_walk_recursive(
+			$in,
+			static function ( $v, $k ) use ( &$texts ) {
+				if ( is_string( $v ) && ! in_array( (string) $k, array( 'post_type', 'idempotency_key', 'status', 'acf_fc_layout' ), true ) ) {
+					$texts[] = $v;
+				}
+			}
+		);
+		$found = Policies::notation_found( implode( "\n", $texts ), $pairs );
+		if ( array() === $found ) {
+			return array();
+		}
+		return array( '表記：制作方針の「そろえる表記」に合わない言葉があります（' . implode( '、', $found ) . '）。お客様の声・スタッフのコメントも、表記だけはそろえます（言い回し・気持ちの言葉は変えない）。' );
+	}
+
 	/**
 	 * @param array<string,mixed> $input
 	 * @return array<string,mixed>
@@ -971,7 +1001,8 @@ final class Abilities {
 		self::assert_policy_version( $input );
 		unset( $input['policy_version'] );
 		$out             = self::with_policy_version( self::record_policy_version( ( new DraftService() )->create( $input ) ) );
-		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ) );
+		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ) );
+		$out['meta']['next'] = self::NEXT_AFTER_SAVE;
 		return $out;
 	}
 
@@ -983,7 +1014,8 @@ final class Abilities {
 		self::assert_policy_version( $input );
 		unset( $input['policy_version'] );
 		$out             = self::with_policy_version( self::record_policy_version( ( new DraftService() )->update( $input ) ) );
-		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ) );
+		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ) );
+		$out['meta']['next'] = self::NEXT_AFTER_SAVE;
 		return $out;
 	}
 

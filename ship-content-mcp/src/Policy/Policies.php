@@ -103,6 +103,74 @@ final class Policies {
 		return self::get()['revision'] + 1;
 	}
 
+	/**
+	 * 制作方針の「そろえる表記」の一覧（サイト共通と、その投稿タイプの方針）。0.9.24。
+	 *
+	 * @return list<array{use:string,avoid:string}>
+	 */
+	public static function notation_pairs( string $post_type = '' ): array {
+		$p     = self::get();
+		$pairs = self::parse_notation( $p['site']['text'] );
+		if ( '' !== $post_type && isset( $p['types'][ $post_type ] ) ) {
+			$pairs = array_merge( $pairs, self::parse_notation( $p['types'][ $post_type ]['text'] ) );
+		}
+		return $pairs;
+	}
+
+	/**
+	 * 方針の文から「そろえる表記」の行を読み、「使う言葉（「使わない言葉」…）」の組を取り出す。
+	 * 例：「ヒビ割れ（「ひび割れ」と書かない）、3回塗り（「3工程」「3度塗り」）」。
+	 * 【】が残る行（ひな形のまま）は読まない。WordPress を使わない（手元の試験からも呼ぶ）。
+	 *
+	 * @return list<array{use:string,avoid:string}>
+	 */
+	public static function parse_notation( string $text ): array {
+		$pairs = array();
+		$seen  = array();
+		foreach ( preg_split( '/\R/u', $text ) ?: array() as $line ) {
+			if ( false === mb_strpos( $line, 'そろえる表記' ) || false !== mb_strpos( $line, '【' ) ) {
+				continue;
+			}
+			if ( ! preg_match_all( '/((?:[^、。：:（）「」\s]|「[^」]+」)+)（((?:「[^」]+」)+)(?:と書かない)?）/u', $line, $m, PREG_SET_ORDER ) ) {
+				continue;
+			}
+			foreach ( $m as $one ) {
+				$use = trim( $one[1] );
+				preg_match_all( '/「([^」]+)」/u', $one[2], $avoid );
+				foreach ( $avoid[1] as $a ) {
+					$a = trim( $a );
+					if ( '' === $a || $a === $use || isset( $seen[ $a ] ) ) {
+						continue;
+					}
+					$seen[ $a ] = true;
+					$pairs[]    = array(
+						'use'   => $use,
+						'avoid' => $a,
+					);
+				}
+			}
+		}
+		return $pairs;
+	}
+
+	/**
+	 * 文の中の「使わない言葉」を数える（使う言葉の中に含まれる分は数えない。例：破風板の「破風」）。
+	 *
+	 * @param list<array{use:string,avoid:string}> $pairs
+	 * @return list<string> 「ひび割れ」2か所 → ヒビ割れ の形
+	 */
+	public static function notation_found( string $text, array $pairs ): array {
+		$found = array();
+		foreach ( $pairs as $p ) {
+			$rest = str_replace( $p['use'], '', $text );
+			$n    = mb_substr_count( $rest, $p['avoid'] );
+			if ( $n > 0 ) {
+				$found[] = '「' . $p['avoid'] . '」' . $n . 'か所 → ' . $p['use'];
+			}
+		}
+		return $found;
+	}
+
 	private static function clean( string $text ): string {
 		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
 		return mb_substr( trim( sanitize_textarea_field( $text ) ), 0, self::MAX_LENGTH );

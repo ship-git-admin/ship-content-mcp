@@ -680,6 +680,10 @@ final class Command {
 		$cols = (array) $wpdb->get_col( 'SHOW COLUMNS FROM ' . \ShipContentMcp\Core\Installer::table( 'keys' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
 		$this->check( 'T64 招待コードごとの接続の期限（表の欄・選択肢・基本設定の値）', in_array( 'grant_days', $cols, true ) && \ShipContentMcp\Security\OAuth::grant_days() === max( 1, min( 365, (int) Settings::get()['oauth_grant_days'] ) ) && isset( \ShipContentMcp\Security\OAuth::grant_choices()[ \ShipContentMcp\Security\OAuth::grant_days() ] ) && 30 === \ShipContentMcp\Security\OAuth::grant_days( 30 ) && 365 === \ShipContentMcp\Security\OAuth::grant_days( 999 ), implode( ',', array_keys( \ShipContentMcp\Security\OAuth::grant_choices() ) ) );
 
+		$np = Policies::parse_notation( "- そろえる表記：ヒビ割れ（「ひび割れ」と書かない）、破風板（「破風」）" );
+		$this->check( 'T65 制作方針の「そろえる表記」の読み取りと数え方', 2 === count( $np ) && array( '「ひび割れ」1か所 → ヒビ割れ', '「破風」1か所 → 破風板' ) === Policies::notation_found( 'ひび割れと破風板と破風', $np ) && array() === Policies::parse_notation( '- そろえる表記：【例：ヒビ割れ（「ひび割れ」）】' ), count( Policies::notation_pairs() ) . ' 組（このサイトの方針）' );
+		$this->check( 'T66 保存の返事の「次にすること」と手順の見直し', '' !== Abilities::NEXT_AFTER_SAVE && false !== mb_strpos( implode( '', Abilities::STEPS ), '保存の前の確かめ' ) && false !== mb_strpos( implode( '', Abilities::STEPS ), '加工' ) );
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 
