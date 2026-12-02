@@ -763,7 +763,7 @@ final class Command {
 		$this->check( 'T72 保存の返事・手順・review-draft の返事が通読を案内する', false !== mb_strpos( Abilities::NEXT_AFTER_SAVE, 'review-draft' ) && false !== mb_strpos( implode( '', Abilities::STEPS ), 'review-draft' ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, '1文だけの差し替えで済ませない' ) && in_array( Abilities::REVIEW_DRAFT, Abilities::TOOLS, true ) );
 
 		$xr = static fn( string $t ): array => array( array( 'where' => 'ご提案内容', 'text' => $t ) );
-		$xf = DraftReview::cross_findings( $xr( '北面にコケが多かったため、塗り残しやムラが出ないよう細部まで確かめながら塗り重ねました。' . $pad_a ), array( array( 'id' => 1, 'title' => '見本', 'exemplar' => true, 'reading' => $xr( '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねる施工内容をご提案しました。' . $pad_b ) ) ) );
+		$xf = DraftReview::cross_findings( $xr( '北面にコケが多かったため、塗り残しやムラが出ないよう細部まで確かめながら塗り重ねました。' . $pad_a ), array( array( 'id' => 1, 'title' => '見本', 'exemplar' => true, 'reading' => $xr( '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねる施工内容を、お客様にご提案しました。' . $pad_b ) ) ) );
 		$this->check( 'T73 ほかの記事と比べる（見本の写しで当たり、比べる記事がなければ何も返さない）', 1 === count( $xf ) && 'copy_exemplar' === $xf[0]['kind'] && array() === DraftReview::cross_findings( $xr( $pad_a ), array() ) && in_array( 'shared_opening', DraftReview::KINDS, true ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, 'copy_exemplar' ), wp_json_encode( $xf ) );
 
 		// --- IP ---
