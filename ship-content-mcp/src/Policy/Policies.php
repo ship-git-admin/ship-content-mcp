@@ -171,6 +171,56 @@ final class Policies {
 		return $found;
 	}
 
+	/** review-draft の checklist に渡す節の見出しの言葉（0.9.25）。 */
+	public const REVIEW_HEADINGS = array( '通読', '保存の前の確かめ' );
+
+	/**
+	 * review-draft の checklist：その投稿タイプの方針のうち、見出しに「通読」「保存の前の確かめ」を含む節。
+	 * 投稿タイプの方針になければ、サイト共通の方針から。どちらにもなければ空（0.9.25）。
+	 */
+	public static function review_checklist( string $post_type ): string {
+		$p     = self::get();
+		$found = self::sections( (string) ( $p['types'][ $post_type ]['text'] ?? '' ), self::REVIEW_HEADINGS );
+		return '' !== $found ? $found : self::sections( $p['site']['text'], self::REVIEW_HEADINGS );
+	}
+
+	/**
+	 * 方針の文から、見出し（# で始まる行）に words のどれかを含む節を、見出しの行ごと取り出す。
+	 * 節は、同じかより上の見出し（# の数が同じか少ない）の手前まで（下の見出しは中に含む）。WordPress を使わない。
+	 *
+	 * @param list<string> $words
+	 */
+	public static function sections( string $text, array $words ): string {
+		$out   = array();
+		$cur   = null;
+		$level = 0;
+		foreach ( preg_split( '/\R/u', $text ) ?: array() as $line ) {
+			if ( preg_match( '/^(#{1,6})[ \t　]*(\S.*)$/u', $line, $m ) ) {
+				$lv = strlen( $m[1] );
+				if ( null !== $cur && $lv <= $level ) {
+					$out[] = $cur;
+					$cur   = null;
+				}
+				if ( null === $cur ) {
+					foreach ( $words as $w ) {
+						if ( false !== mb_strpos( $m[2], $w ) ) {
+							$cur   = array();
+							$level = $lv;
+							break;
+						}
+					}
+				}
+			}
+			if ( null !== $cur ) {
+				$cur[] = $line;
+			}
+		}
+		if ( null !== $cur ) {
+			$out[] = $cur;
+		}
+		return trim( implode( "\n\n", array_map( static fn( array $c ) => rtrim( implode( "\n", $c ) ), $out ) ) );
+	}
+
 	private static function clean( string $text ): string {
 		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
 		return mb_substr( trim( sanitize_textarea_field( $text ) ), 0, self::MAX_LENGTH );

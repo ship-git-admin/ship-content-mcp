@@ -103,6 +103,7 @@ HTTPS のサイトでは、WordPress の Application Password でも接続でき
 | `ship-content-validate-draft` | 保存の前に確かめる（書かない。誤り・消える内容・差分） |
 | `ship-content-create-draft` | 下書きを作る（状態は必ず下書き。読んだ制作方針の版 `policy_version` が要る） |
 | `ship-content-update-draft` | 下書きを直す（指定した部分だけ。消す変更は `allow_removals` が要る） |
+| `ship-content-review-draft` | 下書きを頭から通して読む（読むだけ）。画面の順の文（`reading`）、機械で見つけた日本語の気になる所（`findings`：欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文など。止めない）、制作方針の「通読」「保存の前の確かめ」の節（`checklist`）。保存の後に呼ぶ |
 | `ship-content-add-term` | 分類の語を足す（記事に合う語がないときだけ。見出しの親も。同じ語は作らず返し、似た語があれば候補を返す。基本設定で止められる） |
 | `ship-content-get-upload-url` | 写真のアップロード用 URL（30分・1回）と curl のコマンド。コマンドを実行できる AI はこれがいちばん簡単 |
 | `ship-content-import-image-url` | 誰でも開ける写真の URL から取り込む（サイトの中・内側のネットワークの宛先は断る） |

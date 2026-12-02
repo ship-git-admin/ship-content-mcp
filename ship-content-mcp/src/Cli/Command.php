@@ -11,6 +11,7 @@ namespace ShipContentMcp\Cli;
 
 use ShipContentMcp\ACF\SchemaReader;
 use ShipContentMcp\Admin\Diagnostics;
+use ShipContentMcp\Content\DraftReview;
 use ShipContentMcp\Content\DraftService;
 use ShipContentMcp\Content\PostTypes;
 use ShipContentMcp\Content\StructureLock;
@@ -683,6 +684,83 @@ final class Command {
 		$np = Policies::parse_notation( "- そろえる表記：ヒビ割れ（「ひび割れ」と書かない）、破風板（「破風」）" );
 		$this->check( 'T65 制作方針の「そろえる表記」の読み取りと数え方', 2 === count( $np ) && array( '「ひび割れ」1か所 → ヒビ割れ', '「破風」1か所 → 破風板' ) === Policies::notation_found( 'ひび割れと破風板と破風', $np ) && array() === Policies::parse_notation( '- そろえる表記：【例：ヒビ割れ（「ひび割れ」）】' ), count( Policies::notation_pairs() ) . ' 組（このサイトの方針）' );
 		$this->check( 'T66 保存の返事の「次にすること」と手順の見直し', '' !== Abilities::NEXT_AFTER_SAVE && false !== mb_strpos( implode( '', Abilities::STEPS ), '保存の前の確かめ' ) && false !== mb_strpos( implode( '', Abilities::STEPS ), '加工' ) );
+
+		// 下書きの通読（review-draft。0.9.25）：記事を作らずに、確かめの関数に文字列を渡して試す。
+		$kinds = static function ( array $fields ): array {
+			$reading = array();
+			foreach ( $fields as $where => $text ) {
+				$reading[] = array(
+					'where' => $where,
+					'text'  => $text,
+				);
+			}
+			return array_count_values( array_column( DraftReview::findings( $reading ), 'kind' ) );
+		};
+		$pad_a = '近くの公園では、季節ごとに花が咲き、散歩する人の姿も見られます。工事の間は、通る方の安全にも気を配り、車の出入りには声をかけました。';
+		$pad_b = '足場の組み立ては朝の早い時間に行い、近所の方へは前の週にあいさつに伺いました。洗濯物を干す時間も聞いておきました。';
+		$rd    = DraftReview::reading(
+			array(
+				'ファーストビューレイアウト' => 'ビフォーアフター（layout03）',
+				'画像'                       => '#101（横1024×縦768）',
+				'ご要望'                     => "<p>色あせが気になっていました。<br />\n長く住める家にしたいです。</p>",
+				'セクション'                 => array(
+					array(
+						'ブロック'   => 'ユニット（Unit）',
+						'拡大機能'   => 'はい',
+						'レイアウト' => 'ラージ/PC2カラム（type-b）',
+					),
+					array( 'テキスト' => '日当たりの強い面から色あせが進んでいました。' ),
+				),
+			),
+			'見本町の外壁塗装'
+		);
+		$this->check( 'T67 通読の reading（画面の順・画像・選択肢・「はい」・ブロックを入れない・p と br は改行）', array( '題名', 'ご要望', 'セクション（2番目） › テキスト' ) === array_column( $rd, 'where' ) && "色あせが気になっていました。\n長く住める家にしたいです。" === $rd[1]['text'] );
+		$k1 = $kinds(
+			array(
+				'概要'   => '外壁全体を高圧洗浄し、長年付着した汚れやコケを落としてから塗装しました。塗膜には、外壁材を雨水や紫外線から守る役割があります。' . $pad_a,
+				'施工後' => $pad_b . '外壁全体を高圧洗浄して、長年付着した汚れやコケを落としてから塗装しました。新しい塗膜が、外壁材を雨水や紫外線から守ることで長持ちします。',
+			)
+		);
+		$k2 = $kinds(
+			array(
+				'概要'     => '外壁にはミホンコートプレミアムシリコンを使いました。' . $pad_a,
+				'キャッチ' => '外壁全体を高圧洗浄し、長年付着した汚れやコケを落としてから塗装しました。',
+				'施工後'   => $pad_b . '仕上げのミホンコートプレミアムシリコンは、つやの残る塗料です。',
+			)
+		);
+		$this->check( 'T68 通読の same_content・restate（別の長い欄の同じ文・言い回しは当たり、短い欄・商品名だけは当たらない）', 1 === ( $k1['same_content'] ?? 0 ) && 1 === ( $k1['restate'] ?? 0 ) && array() === $k2, wp_json_encode( array( $k1, $k2 ) ) );
+		$k3 = $kinds(
+			array(
+				'施工前' => '色あせが進むと、塗膜が弱くなっている可能性があります。ヒビ割れから水が入る場合があります。欠けた所は、雨水が入りやすくなる可能性があります。汚れが残ると、密着しないことがあります。',
+				'施工中' => '下地処理は重要です。乾かす時間を守ることが大切です。養生も欠かせません。',
+			)
+		);
+		$k4 = $kinds(
+			array(
+				'施工前' => '色あせが進むと、塗膜が弱くなっているおそれがあります。欠けた所は、雨水が入りやすくなります。',
+				'施工中' => '下地処理をすることが重要です。養生も欠かせません。',
+			)
+		);
+		$this->check( 'T69 通読のぼかし・決まり文句（4回・二重・3回は当たり、少なければ当たらない）', 1 === ( $k3['hedge_many'] ?? 0 ) && 1 === ( $k3['hedge_double'] ?? 0 ) && 1 === ( $k3['stock_phrase'] ?? 0 ) && array() === $k4, wp_json_encode( array( $k3, $k4 ) ) );
+		$k5 = $kinds(
+			array(
+				'声'     => "きれいになりました。\n近所の方にもほめられました。\nまたお願いしたいです。",
+				'施工中' => '外壁の塗装の前に外壁を洗い、外壁の傷みを確かめました。外壁の塗膜の剥がれの補修から始めました。' . str_repeat( 'あ', 100 ) . '。',
+			)
+		);
+		$k6 = $kinds(
+			array(
+				'声'     => "きれいになりました。\n\n近所の方にもほめられました。\n\nまたお願いしたいです。",
+				'施工中' => '外壁塗装・屋根塗装・付帯部塗装を行いました。外壁の色、屋根の色、雨樋の色を合わせました。その外壁の色は、この家の印象を決めます。' . str_repeat( 'あ', 99 ) . '。',
+			)
+		);
+		$this->check( 'T70 通読の1文ずつの改行・同じ語・長い文・「の」の連続（当たる例と当たらない例）', 1 === ( $k5['line_per_sentence'] ?? 0 ) && 1 === ( $k5['word_repeat'] ?? 0 ) && 1 === ( $k5['long_sentence'] ?? 0 ) && 1 === ( $k5['no_chain'] ?? 0 ) && array() === $k6, wp_json_encode( array( $k5, $k6 ) ) );
+		$cl    = array();
+		foreach ( PostTypes::allowed() as $pt ) {
+			$cl[] = $pt . ' ' . mb_strlen( Policies::review_checklist( $pt ) ) . '字';
+		}
+		$this->check( 'T71 通読の checklist（制作方針の「保存の前の確かめ」「通読」の節を取り出す）', "# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2" === Policies::sections( "# 守る決まり\n- 決まり\n# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2\n# このサイトの設定\n- 設定", Policies::REVIEW_HEADINGS ) && '' === Policies::sections( "# 守る決まり\n- 決まり", Policies::REVIEW_HEADINGS ), 'このサイトの方針：' . implode( '、', $cl ) );
+		$this->check( 'T72 保存の返事・手順・review-draft の返事が通読を案内する', false !== mb_strpos( Abilities::NEXT_AFTER_SAVE, 'review-draft' ) && false !== mb_strpos( implode( '', Abilities::STEPS ), 'review-draft' ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, '1文だけの差し替えで済ませない' ) && in_array( Abilities::REVIEW_DRAFT, Abilities::TOOLS, true ) );
 
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );

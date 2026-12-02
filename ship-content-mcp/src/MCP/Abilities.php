@@ -5,7 +5,7 @@
  * - meta.public・show_in_rest を付けない（WordPress 7.1 のコアの REST に出さない）。
  * - meta.mcp.public=false（公式 Adapter の既定サーバーにも出さない）。自作サーバーの一覧にだけ書く。
  * - 権限は、ツールごとの permission_callback と、処理の中の AccessGate::assert() の2回確かめる。
- * - 読み取り：投稿タイプの一覧・制作方針・ACF の構造・検索・投稿の読み戻し。
+ * - 読み取り：投稿タイプの一覧・制作方針・ACF の構造・検索・投稿の読み戻し・下書きの通読（review-draft。日本語の気になる所）。
  * - 書き込み（下書きだけ）：検証（dry run）・作成・修正。公開・予約・削除はない。
  * - 写真：アップロード用 URL（get-upload-url → AI が curl で送る）か、分割転送（prepare-upload → upload-chunk × N → finish-upload）。URL からの取得はない。
  *
@@ -15,6 +15,7 @@
 namespace ShipContentMcp\MCP;
 
 use ShipContentMcp\ACF\SchemaReader;
+use ShipContentMcp\Content\DraftReview;
 use ShipContentMcp\Content\DraftService;
 use ShipContentMcp\Content\PostReader;
 use ShipContentMcp\Content\PostTypes;
@@ -39,6 +40,7 @@ final class Abilities {
 	public const VALIDATE_DRAFT  = 'ship-content/validate-draft';
 	public const CREATE_DRAFT    = 'ship-content/create-draft';
 	public const UPDATE_DRAFT    = 'ship-content/update-draft';
+	public const REVIEW_DRAFT    = 'ship-content/review-draft';
 	public const GET_UPLOAD_URL  = 'ship-content/get-upload-url';
 	public const PREPARE_UPLOAD  = 'ship-content/prepare-upload';
 	public const UPLOAD_CHUNK    = 'ship-content/upload-chunk';
@@ -48,11 +50,11 @@ final class Abilities {
 
 	/** 最初に呼ぶ list-post-types の返事に付ける、全部の手順（AI がツールを探さなくても、写真まで進めるように。0.9.5）。 */
 	public const STEPS = array(
-		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。次に get-acf-schema で入力欄を読む（参考にする記事は search-posts・get-post）。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てに合わせる。元の資料（ほかのサイトの記事など）の組み立ては写さず、事実だけを使う。',
+		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。元の記事・資料から作るときは、写真を登録する前に search-posts で、同じ元の記事から作った記事・下書きがないかを確かめる（あれば新しく作らず、制作担当者に知らせる）。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。次に get-acf-schema で入力欄を読む（参考にする記事は search-posts・get-post）。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てに合わせる。元の資料（ほかのサイトの記事など）の組み立ては写さず、事実だけを使う。',
 		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
 		'3. 写真・画像があれば、1枚ずつメディアに登録する。制作方針に写真の加工（仕上げ・青空・電線・個人情報のマスキングなど）が書いてあるときは、URL のある写真も手元に保存して、方針どおりに加工し、加工の後の写真を1枚ずつ開いて確かめてから get-upload-url で登録する（import-image-url は、加工しない写真だけに使う）。加工できない環境なら元の写真のまま登録し、加工できなかった写真と理由を報告に書く。加工しない写真で、誰でも開ける写真の URL があれば import-image-url。手元のファイルは get-upload-url（返ってきた curl を実行）。コマンドでネットワークにつなげないときは prepare-upload → upload-chunk → finish-upload（返事の how_to_send のコマンドの出力をそのまま渡す。base64 を自分で書き写さない）。返った attachment_id を、画像の欄や featured_media に入れる。うまくいかないときは、この返事の meta.photos（写真の出どころ別の手順・取り込めないとき）に従う。',
 		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
-		'5. 保存した後は get-post（data.view）で読み戻し、制作方針の「保存の前の確かめ」（書いてあれば）を1項目ずつ下書きと照らす。返事の warnings（表記など）も見る。合わない所は update-draft で直し、もう一度読み戻す。全部の項目を確かめてから、制作方針が報告に求めること（元の資料の情報の一覧・文字数・写真の一覧など）を付けて報告する。',
+		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文など）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、制作方針が報告に求めること（元の資料の情報の一覧・文字数・写真の一覧など）を付けて報告する。',
 		'ツールが見つからない・使えないときも、WordPress の管理画面・ログイン・ブラウザで代わりをしない。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中ではつなぎ直せないので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（トークンは AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
 	);
@@ -91,7 +93,7 @@ final class Abilities {
 	}
 
 	/** 自作サーバーに載せるツール（この順で一覧に出る）。 */
-	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::ADD_TERM, self::GET_UPLOAD_URL, self::IMPORT_IMAGE_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
+	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::REVIEW_DRAFT, self::ADD_TERM, self::GET_UPLOAD_URL, self::IMPORT_IMAGE_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
 
 	/** 成功を記録しないツール（分割の数だけ行が増えるため。失敗は記録する）。 */
 	private const QUIET_ON_SUCCESS = array( self::UPLOAD_CHUNK );
@@ -432,6 +434,25 @@ final class Abilities {
 			$patch,
 			array( self::class, 'update_draft' ),
 			$meta( false, true )
+		);
+		self::add(
+			self::REVIEW_DRAFT,
+			'下書きを通して読む（書かない）',
+			'Proofread / read the draft through（下書きを頭から通して読み、日本語の気になる所を返す。読むだけ）。create-draft・update-draft で保存した後に必ず呼ぶ。reading：記事を画面の順に並べた文（where は欄のラベルの道筋）。findings：機械で見つけた気になる所（same_content＝別の欄にほぼ同じ文、restate＝別の欄に同じ言い回し、hedge_many・hedge_double＝ぼかしの多用・二重、stock_phrase＝決まり文句の多用、line_per_sentence＝1文ずつの改行、word_repeat＝1文に同じ語、long_sentence＝長い文、no_chain＝「の」の連続）。checklist：制作方針の「通読」「保存の前の確かめ」の節。記事を通して読み、findings と checklist を照らして、直す所は欄ごとに通して書き直してから update-draft で保存し、もう一度呼んで確かめる。' . self::UNTRUSTED,
+			array(
+				'type'                 => 'object',
+				'properties'           => array(
+					'post_type' => $post_type,
+					'post_id'   => array(
+						'type'    => 'integer',
+						'minimum' => 1,
+					),
+				),
+				'required'             => array( 'post_type', 'post_id' ),
+				'additionalProperties' => false,
+			),
+			array( self::class, 'review_draft' ),
+			$meta( true )
 		);
 		self::add(
 			self::ADD_TERM,
@@ -963,8 +984,76 @@ final class Abilities {
 		return $out;
 	}
 
-	/** 保存（create-draft・update-draft）の返事に付ける、次にすること（0.9.24）。 */
-	public const NEXT_AFTER_SAVE = '保存できました。報告の前に、get-post（data.view）で読み戻し、制作方針の「保存の前の確かめ」（書いてあれば）を1項目ずつ下書きと照らしてください。warnings も見て、合わない所は update-draft で直し、もう一度読み戻してから報告します。';
+	/** 保存（create-draft・update-draft）の返事に付ける、次にすること（0.9.24。0.9.25 で review-draft の通読に）。 */
+	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
+
+	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない）。同じ話は記事の中で1回にし、合わない欄からは外します。直したら update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
+
+	/**
+	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。
+	 *
+	 * 2026-12-02、AI に書かせた施工事例は、1文ごとの誤りより、欄をまたいだ同じ話の繰り返し・1文ずつの改行・ぼかしの多用・
+	 * 決まり文句・長い文で不自然になっていた。AI は保存の後の見直しを飛ばしがちなので、読み直しを道具にし、機械で見つけられる
+	 * ものはここで見つけて返す（どの AI でも同じように効くように）。
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array<string,mixed>
+	 */
+	public static function review_draft( array $input ): array {
+		$post_type = (string) ( $input['post_type'] ?? '' );
+		$post_id   = (int) ( $input['post_id'] ?? 0 );
+		$got       = PostReader::get( $post_type, $post_id );
+		$reading   = self::reading_of( $got['data'] );
+		$findings  = DraftReview::findings( $reading );
+		$meta      = array(
+			'next'           => self::NEXT_AFTER_REVIEW,
+			'counts'         => DraftReview::counts( $findings ),
+			'notice'         => 'findings は機械で見つけた目安で、当たらないものもあります（直さないときは、理由を報告に書く）。where は reading の欄（「（3番目）」は同じ名前の欄・行の順番）。決まりは制作方針と checklist が先です。',
+			'policy_version' => Policies::version(),
+		);
+		if ( count( $findings ) > DraftReview::MAX_FINDINGS ) {
+			$meta['truncated'] = 'findings が多いので、初めの ' . DraftReview::MAX_FINDINGS . ' 件だけを返しました（数は counts）。直してからもう一度呼ぶと、残りが出ます。';
+		}
+		return array(
+			'data'     => array(
+				'post_id'   => $post_id,
+				'reading'   => $reading,
+				'findings'  => array_slice( $findings, 0, DraftReview::MAX_FINDINGS ),
+				'checklist' => Policies::review_checklist( $post_type ),
+			),
+			'warnings' => $got['warnings'],
+			'meta'     => $meta,
+		);
+	}
+
+	/**
+	 * get-post の data から、記事を画面の順に並べた文の一覧を作る（題名・本文・view）。
+	 *
+	 * @param array<string,mixed> $data
+	 * @return list<array{where:string,text:string}>
+	 */
+	private static function reading_of( array $data ): array {
+		return DraftReview::reading( (array) ( $data['view'] ?? array() ), (string) ( $data['post']['title'] ?? '' ), (string) ( $data['content'] ?? '' ) );
+	}
+
+	/**
+	 * 保存した下書きの文の確かめの数を、保存の返事の warnings に1行で知らせる（0件なら何も足さない。0.9.25）。
+	 * 知らせるだけなので、読めないときも保存の返事は変えない。
+	 *
+	 * @return list<string>
+	 */
+	public static function review_warnings( string $post_type, int $post_id ): array {
+		if ( $post_id <= 0 ) {
+			return array();
+		}
+		try {
+			$n = count( DraftReview::findings( self::reading_of( PostReader::get( $post_type, $post_id )['data'] ) ) );
+		} catch ( \Throwable $e ) {
+			return array();
+		}
+		return $n > 0 ? array( DraftReview::save_warning( $n ) ) : array();
+	}
 
 	/**
 	 * 制作方針の「そろえる表記」に合わない言葉を知らせる（0.9.24。止めない）。
@@ -1001,7 +1090,7 @@ final class Abilities {
 		self::assert_policy_version( $input );
 		unset( $input['policy_version'] );
 		$out             = self::with_policy_version( self::record_policy_version( ( new DraftService() )->create( $input ) ) );
-		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ) );
+		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ), self::review_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ) ) );
 		$out['meta']['next'] = self::NEXT_AFTER_SAVE;
 		return $out;
 	}
@@ -1014,7 +1103,7 @@ final class Abilities {
 		self::assert_policy_version( $input );
 		unset( $input['policy_version'] );
 		$out             = self::with_policy_version( self::record_policy_version( ( new DraftService() )->update( $input ) ) );
-		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ) );
+		$out['warnings'] = array_merge( (array) ( $out['warnings'] ?? array() ), self::taxonomy_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ), array() ), self::notation_warnings( (string) ( $input['post_type'] ?? '' ), $input ), self::review_warnings( (string) ( $input['post_type'] ?? '' ), (int) ( $out['log']['post_id'] ?? 0 ) ) );
 		$out['meta']['next'] = self::NEXT_AFTER_SAVE;
 		return $out;
 	}

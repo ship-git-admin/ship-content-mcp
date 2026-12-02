@@ -24,6 +24,9 @@ echo "== PHP：写真（形式・分割・base64・位置情報の削除）"
 echo "== 制作方針の「そろえる表記」の読み取り"
 "$PHP" tests/php/notation_test.php | tail -1
 
+echo "== 下書きの通読（review-draft の確かめごと・制作方針の節）"
+"$PHP" tests/php/review_test.php | tail -1
+
 echo "== 制作方針の出力（contracts/policy_output.schema.json）"
 "$PHP" tests/php/policy_output_test.php | python3 -I -c '
 import json, sys

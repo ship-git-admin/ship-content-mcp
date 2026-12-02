@@ -1,0 +1,133 @@
+<?php
+/**
+ * 下書きの通読（review-draft）の確かめごと（0.9.25）。WordPress は使わない。
+ *   php tests/php/review_test.php
+ * 文はどれも架空。確かめごとに、当たる例と当たらない例を並べる。
+ */
+define( 'ABSPATH', __DIR__ . '/' );
+$GLOBALS['policy_option'] = array();
+function get_option( $k, $d = false ) { return 'ship_content_mcp_policies' === $k ? $GLOBALS['policy_option'] : $d; }
+function sanitize_textarea_field( $s ) { return (string) $s; }
+function sanitize_key( $s ) { return (string) $s; }
+require __DIR__ . '/../../ship-content-mcp/src/Content/DraftReview.php';
+require __DIR__ . '/../../ship-content-mcp/src/Policy/Policies.php';
+use ShipContentMcp\Content\DraftReview as R;
+use ShipContentMcp\Policy\Policies;
+
+$ok = 0; $ng = 0;
+function t( $name, $cond, $note = '' ) { global $ok, $ng; if ( $cond ) { $ok++; } else { $ng++; echo "NG: $name $note\n"; } }
+/** 欄の一覧から、その種類の指摘だけを返す。 */
+function hits( array $fields, string $kind ): array {
+	$reading = array();
+	foreach ( $fields as $where => $text ) {
+		$reading[] = array( 'where' => $where, 'text' => $text );
+	}
+	return array_values( array_filter( R::findings( $reading ), static fn( $f ) => $f['kind'] === $kind ) );
+}
+$pad = '近くの公園では、季節ごとに花が咲き、散歩する人の姿も見られます。工事の間は、通る方の安全にも気を配り、車の出入りには声をかけました。'; // 長い欄にするための、ほかと重ならない文
+$pad2 = '足場の組み立ては朝の早い時間に行い、近所の方へは前の週にあいさつに伺いました。洗濯物を干す時間も聞いておきました。';
+$pad3 = '雨の多い季節だったので、天気予報を毎朝見て、乾く時間を取れる日を選んで作業を進め、職人の数も日によって変えました。';
+
+// ---- reading：view を画面の順にたどる ----
+$view = array(
+	'ファーストビューレイアウト' => 'ビフォーアフター（layout03）',
+	'ビフォーアフター'           => array( '画像Before' => '#101（横1024×縦768）', '画像After' => '#102' ),
+	'コンセプト'                 => '住まいの印象を明るくした塗り替え',
+	'お客様からのご要望'         => "<p>外壁の色あせが気になっていました。<br />\n長く安心して住める家にしたいです。</p>\n<p>見積もりも分かりやすくお願いします。</p>",
+	'概要'                       => array(
+		array( 'ブロック' => '地域（Outline_Label_Area）', '地域' => '見本町' ),
+		array( 'ブロック' => '工期（Outline_Label_Period）', '工期' => '約1週間' ),
+	),
+	'フォーマット'               => array(
+		array(
+			'ブロック'         => '施工前/施工中/施工後（EntryData_Label_Detail）',
+			'施工前セクション' => array(
+				array( 'ブロック' => 'ユニット（Unit）', 'レイアウト' => 'ラージ/PC2カラム（type-b）', '拡大機能' => 'はい', 'ユニット' => array( array( '画像' => '#103（横1024×縦768）', '説明' => '外壁の色あせ' ) ) ),
+				array( 'ブロック' => 'テキスト（SubTitle）', '表示形式' => 'テキスト（03）', 'テキスト' => '日当たりの強い面から色あせが進んでいました。' ),
+			),
+		),
+	),
+	'監修者'                     => '#555',
+	'数だけの欄'                 => '12',
+	'選択肢（値のまま）'         => 'gaiheki,yane',
+);
+$reading = R::reading( $view, '見本町の外壁塗装', '' );
+$where   = array_column( $reading, 'where' );
+t( 'reading：題名から画面の順', array( '題名', 'コンセプト', 'お客様からのご要望', '概要（1番目） › 地域', '概要（2番目） › 工期', 'フォーマット › 施工前セクション（1番目） › ユニット › 説明', 'フォーマット › 施工前セクション（2番目） › テキスト' ) === $where, json_encode( $where, JSON_UNESCAPED_UNICODE ) );
+t( 'reading：画像・選択肢・「はい」・ブロック・数だけの値は入れない', ! preg_match( '/#\d|type-b|layout03|はい|Outline|gaiheki|^12$/um', implode( "\n", array_column( $reading, 'text' ) ) ) );
+t( 'reading：p・br は改行（段落は空行1つ）、タグは外す', "外壁の色あせが気になっていました。\n長く安心して住める家にしたいです。\n\n見積もりも分かりやすくお願いします。" === $reading[2]['text'], json_encode( $reading[2]['text'], JSON_UNESCAPED_UNICODE ) );
+t( '設定の値の見分け', R::is_setting_value( '#1 #2（横10×縦20）' ) && R::is_setting_value( 'ミドル/PC3カラム（type-c）' ) && R::is_setting_value( 'サブタイトル+テキスト（01）' ) && ! R::is_setting_value( '外壁（北面・西面）' ) && ! R::is_setting_value( '下塗り材（シーラー）を塗りました。' ) );
+t( '文の区切り：「」の中では分けない', array( '「きれいになった。」と言われました。', '次の文です。' ) === R::sentences( '「きれいになった。」と言われました。次の文です。' ) );
+
+// ---- same_content：別の長い欄に、ほぼ同じ内容の文 ----
+$a = '外壁全体を高圧洗浄し、長年付着した汚れやコケを落としてから塗装しました。' . $pad;
+$b = $pad2 . '外壁全体を高圧洗浄して、長年付着した汚れやコケを落としてから塗装しました。屋根も同じ時期に点検しました。';
+t( 'same_content：当たる', 1 === count( hits( array( '概要' => $a, '施工後' => $b ), 'same_content' ) ) );
+t( 'same_content：短い欄（100字未満）とは比べない', array() === hits( array( '概要' => $a, 'キャッチ' => '外壁全体を高圧洗浄し、長年付着した汚れやコケを落としてから塗装しました。' ), 'same_content' ) );
+t( 'same_content：中身の違う文は当たらない', array() === hits( array( '概要' => $a, '施工後' => $pad2 . '塗り替えで、外壁は落ち着いた色合いになりました。屋根も同じ時期に点検しました。雨樋の金具も締め直しました。' ), 'same_content' ) );
+t( 'same_content：検索結果の説明文の欄とは比べない', array() === hits( array( '概要' => $a, 'ディスクリプション' => $b ), 'same_content' ) );
+
+// ---- restate：別の長い欄に、同じ14字以上の言い回し ----
+$ra = '塗膜には、外壁材を雨水や紫外線から守る役割があります。' . $pad . $pad3;
+$rb = $pad2 . '新しい塗膜が、外壁材を雨水や紫外線から守ることで、建物が長持ちします。仕上がりも明るくなりました。';
+t( '試験の文は長い欄', mb_strlen( $a ) >= 100 && mb_strlen( $b ) >= 100 && mb_strlen( $ra ) >= 100 && mb_strlen( $rb ) >= 100, mb_strlen( $a ) . '/' . mb_strlen( $b ) . '/' . mb_strlen( $ra ) . '/' . mb_strlen( $rb ) );
+$hr = hits( array( '施工前' => $ra, '施工後' => $rb ), 'restate' );
+t( 'restate：当たる（元の文の形で抜き出す）', 1 === count( $hr ) && '「外壁材を雨水や紫外線から守る」' === $hr[0]['excerpt'] && str_contains( $hr[0]['message'], '『施工前』『施工後』' ), json_encode( $hr, JSON_UNESCAPED_UNICODE ) );
+$pa = '外壁にはミホンコートプレミアムシリコンを使いました。' . $pad;
+$pb = $pad2 . '仕上げのミホンコートプレミアムシリコンは、つやの残る塗料です。色は落ち着いた灰色にしました。';
+t( 'restate：商品名だけの一致は当たらない', array() === hits( array( 'ご提案' => $pa, '施工中' => $pb ), 'restate' ) );
+$ca = $pad . '最後に丁寧に上塗りをしました。外壁が明るく見えるようになり、とても喜ばれました。';
+$cb = $pad2 . '二度目は端から順に上塗りをしました。外壁が明るく、見違えるほどになりました。足場を外して完了です。';
+t( 'restate：文の区切りをまたいだ一致は当たらない', array() === hits( array( '施工中' => $ca, '施工後' => $cb ), 'restate' ) );
+$three = hits( array( '概要' => $ra, 'ご提案' => '屋根の点検もあわせてご提案しました。外壁材を雨水や紫外線から守る塗料を選び、色は見本を見ながら決めていただきました。足場代をまとめて抑える計画にしました。工事の期間と、毎日の作業の時間も、始める前に書面でお伝えしました。', '施工後' => $rb ), 'restate' );
+t( 'restate：同じ言い回しは1件にまとめ、出た欄を並べる', 1 === count( $three ) && str_contains( $three[0]['message'], '3 つの欄' ), json_encode( $three, JSON_UNESCAPED_UNICODE ) );
+
+// ---- hedge_many・hedge_double・stock_phrase ----
+$h = array(
+	'施工前' => '色あせが進むと、塗膜が弱くなっている可能性があります。ヒビ割れから水が入る場合があります。',
+	'施工中' => '下地が傷んでいると、塗料がはがれるおそれがあります。汚れが残ると、密着しないことがあります。',
+);
+$hm = hits( $h, 'hedge_many' );
+t( 'hedge_many：4回で当たり、欄ごとの回数を並べる', 1 === count( $hm ) && str_contains( $hm[0]['message'], '4 回' ) && str_contains( $hm[0]['message'], '『施工前』2回' ), json_encode( $hm, JSON_UNESCAPED_UNICODE ) );
+t( 'hedge_many：3回は当たらない', array() === hits( array( '施工前' => $h['施工前'], '施工中' => '下地が傷んでいると、塗料がはがれるおそれがあります。' ), 'hedge_many' ) );
+t( 'hedge_double：当たる', 1 === count( hits( array( '施工前' => '欠けた所は、雨水が入りやすくなる可能性があります。' ), 'hedge_double' ) ) && 1 === count( hits( array( '施工前' => 'そのままでは、錆が進みかねないおそれがあります。' ), 'hedge_double' ) ) );
+t( 'hedge_double：一方だけなら当たらない', array() === hits( array( '施工前' => '欠けた所は、雨水が入りやすくなります。錆が進むおそれがあります。' ), 'hedge_double' ) );
+t( 'stock_phrase：3回で当たる', 1 === count( hits( array( 'A' => '下地処理は重要です。', 'B' => '乾かす時間を守ることが大切です。養生も欠かせません。' ), 'stock_phrase' ) ) );
+t( 'stock_phrase：2回は当たらない（「ことが重要です」は1回と数える）', array() === hits( array( 'A' => '下地処理をすることが重要です。', 'B' => '養生も欠かせません。' ), 'stock_phrase' ) );
+
+// ---- line_per_sentence ----
+t( 'line_per_sentence：1文ずつの改行が3行で当たる', 1 === count( hits( array( '声' => "きれいになりました。\n近所の方にもほめられました。\nまたお願いしたいです。" ), 'line_per_sentence' ) ) );
+t( 'line_per_sentence：空行で分けた段落・2文の行・文でない行は当たらない', array() === hits( array( 'A' => "きれいになりました。\n\n近所の方にもほめられました。\n\nまたお願いしたいです。", 'B' => "きれいになりました。ほめられました。\n近所の方にも。\nまたお願いしたいです。", 'C' => "■外壁塗装\nシーラー（下塗り）\nシリコン塗料（上塗り）" ), 'line_per_sentence' ) );
+
+// ---- word_repeat ----
+$w = hits( array( '施工中' => '外壁の塗装の前に外壁を洗い、外壁の傷みを確かめました。' ), 'word_repeat' );
+t( 'word_repeat：同じ語が3回で当たる', 1 === count( $w ) && str_contains( $w[0]['message'], '『外壁』が3回' ), json_encode( $w, JSON_UNESCAPED_UNICODE ) );
+t( 'word_repeat：2回・語の並べ挙げは当たらない', array() === hits( array( 'A' => '外壁を洗い、外壁の傷みを確かめました。', 'B' => '外壁塗装・屋根塗装・付帯部塗装を行いました。' ), 'word_repeat' ) );
+
+// ---- long_sentence ----
+$s101 = str_repeat( 'あ', 100 ) . '。';
+t( 'long_sentence：100字を超えると当たる', 1 === count( hits( array( 'A' => $s101 ), 'long_sentence' ) ) );
+t( 'long_sentence：100字までは当たらない', array() === hits( array( 'A' => str_repeat( 'あ', 99 ) . '。' ), 'long_sentence' ) );
+
+// ---- no_chain ----
+t( 'no_chain：「の」が短い間に3回で当たる', 1 === count( hits( array( 'A' => '外壁の塗膜の剥がれの補修から始めました。' ), 'no_chain' ) ) );
+t( 'no_chain：読点で区切った並べ挙げ・この/その・ので は当たらない', array() === hits( array( 'A' => '外壁の色、屋根の色、雨樋の色を合わせました。', 'B' => 'その外壁の色は、この家の印象を決めるので大事です。' ), 'no_chain' ) );
+
+// ---- 全体：数・保存の返事の1行 ----
+$all = R::findings( array( array( 'where' => 'A', 'text' => '外壁の塗膜の剥がれの補修から始めました。' ) ) );
+t( 'counts：0 の種類も入れる', 1 === R::counts( $all )['no_chain'] && 0 === R::counts( $all )['same_content'] && count( R::KINDS ) === count( R::counts( $all ) ) );
+t( '返事の形（where・kind・message・excerpt だけ）', array() === array_diff( array_keys( $all[0] ), array( 'where', 'kind', 'message', 'excerpt' ) ) && 4 === count( $all[0] ) );
+t( 'same_content の中の印は返事に出さない', array() === array_filter( R::findings( array( array( 'where' => '概要', 'text' => $a ), array( 'where' => '施工後', 'text' => $b ) ) ), static fn( $f ) => count( $f ) !== 4 ) );
+t( '保存の返事の1行', '文の確かめ：気になる所が 3 件あります。review-draft で記事を頭から読み、欄ごとに直してください。' === R::save_warning( 3 ) );
+t( 'きれいな文は何も当たらない', array() === R::findings( R::reading( array( '概要' => '日当たりの強い面から色あせが進んでいたため、下地を整えてから3回塗りで仕上げました。' ), '見本町の外壁塗装' ) ) );
+
+// ---- checklist：制作方針の節 ----
+$policy = "# 守る決まり\n- 決まり A\n# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2\n# このサイトの設定\n- 会社名";
+t( 'checklist：見出しの節を、下の見出しごと取り出す', "# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2" === Policies::sections( $policy, Policies::REVIEW_HEADINGS ), json_encode( Policies::sections( $policy, Policies::REVIEW_HEADINGS ), JSON_UNESCAPED_UNICODE ) );
+t( 'checklist：「通読」の節も・2つあれば両方', "## 通読\n- 声に出して読む\n\n# 保存の前の確かめ\n- 項目" === Policies::sections( "# 書き方\n- 目安\n## 通読\n- 声に出して読む\n## 写真\n- 写真\n# 保存の前の確かめ\n- 項目", Policies::REVIEW_HEADINGS ) );
+t( 'checklist：なければ空', '' === Policies::sections( "# 守る決まり\n- 決まり", Policies::REVIEW_HEADINGS ) && '' === Policies::sections( '', Policies::REVIEW_HEADINGS ) );
+$GLOBALS['policy_option'] = array( 'revision' => 3, 'site' => array( 'text' => "# 書いた後に\n## 通読\n- サイト共通の通読" ), 'types' => array( 'works' => array( 'text' => "# 保存の前の確かめ\n- 施工事例の確かめ" ), 'blog' => array( 'text' => "# 書き方\n- 目安" ) ) );
+t( 'checklist：投稿タイプの方針が先、なければサイト共通', "# 保存の前の確かめ\n- 施工事例の確かめ" === Policies::review_checklist( 'works' ) && "## 通読\n- サイト共通の通読" === Policies::review_checklist( 'blog' ) && "## 通読\n- サイト共通の通読" === Policies::review_checklist( 'faq' ) );
+
+echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
+exit( $ng ? 1 : 0 );

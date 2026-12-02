@@ -465,8 +465,8 @@ final class UploadService {
 		if ( function_exists( 'finfo_open' ) ) {
 			$f = finfo_open( FILEINFO_MIME_TYPE );
 			$m = $f ? (string) finfo_file( $f, $path ) : '';
-			if ( $f ) {
-				finfo_close( $f );
+			if ( $f && PHP_VERSION_ID < 80100 ) {
+				finfo_close( $f ); // 8.1 からは要らず、8.5 で非推奨の警告が返事の頭に混ざる（0.9.25）
 			}
 			if ( '' !== $m && $m !== $mime ) {
 				throw new DomainError( 'MEDIA-002', 'finfo mime mismatch: ' . $m );

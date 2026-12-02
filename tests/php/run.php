@@ -261,6 +261,13 @@ $check(
 	str_contains( $steps, 'meta.tools' ) && str_contains( $steps, '新しい会話で始め直す' ) && str_contains( $steps, '401' ) && str_contains( $abil_src, "'tools'  => self::client_tool_names()," )
 	&& in_array( 'ship-content-add-term', \ShipContentMcp\MCP\Abilities::client_tool_names(), true ) && count( \ShipContentMcp\MCP\Abilities::client_tool_names() ) === count( \ShipContentMcp\MCP\Abilities::TOOLS )
 );
+$check(
+	'下書きの通読（review-draft。0.9.25）：一覧・読むだけの印・手順・保存の返事の次にすること・保存の返事の件数・サーバーの案内',
+	in_array( 'ship-content/review-draft', \ShipContentMcp\MCP\Abilities::TOOLS, true ) && in_array( 'ship-content-review-draft', \ShipContentMcp\MCP\Abilities::client_tool_names(), true )
+	&& str_contains( $abil_src, "array( self::class, 'review_draft' ),\n\t\t\t\$meta( true )" ) && str_contains( $abil_src, "'Proofread / read the draft through" )
+	&& str_contains( $steps, 'review-draft' ) && str_contains( $steps, '1文だけの差し替えで済ませない' ) && str_contains( \ShipContentMcp\MCP\Abilities::NEXT_AFTER_SAVE, 'review-draft' ) && str_contains( \ShipContentMcp\MCP\Abilities::NEXT_AFTER_REVIEW, '1文だけの差し替えで済ませない' )
+	&& 2 === substr_count( $abil_src, 'self::review_warnings(' ) && str_contains( $ins, 'review-draft' ) && str_contains( \ShipContentMcp\Content\DraftReview::save_warning( 2 ), 'review-draft' )
+);
 $us_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/UploadService.php' );
 $check( '写真の URL から取り込む：wp_safe_remote_get・http(s) だけ・大きさの上限・中身で判定・ホスト名だけ記録', str_contains( $us_src, 'wp_safe_remote_get(' ) && str_contains( $us_src, "array( 'http', 'https' )" ) && str_contains( $us_src, 'wp_http_validate_url( $url )' ) && str_contains( $us_src, "'limit_response_size' => \$max + 1" ) && str_contains( $us_src, 'ImageSniff::sniff( substr( $body, 0, 16 ) )' ) && in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
 

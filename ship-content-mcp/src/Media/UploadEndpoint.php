@@ -68,6 +68,17 @@ final class UploadEndpoint {
 	}
 
 	/**
+	 * シェルの引数として、1つの文字列を単一引用符で囲む（0.9.25）。
+	 *
+	 * escapeshellarg() はサーバーの LC_CTYPE が C などのとき、日本語などの UTF-8 の文字を落とす
+	 * （手元のパス「…/デモサイト/…」が「…//…」になり、返したコマンドが動かなかった）。単一引用符の中は
+	 * シェルが何も解釈しないので、中の単一引用符だけを '\'' に置き換えれば、どの文字でもそのまま渡せる。
+	 */
+	public static function shell_quote( string $s ): string {
+		return "'" . str_replace( "'", "'\\''", $s ) . "'";
+	}
+
+	/**
 	 * アップロード用 URL を発行する（ツール get-upload-url から）。
 	 *
 	 * @param array<string,mixed> $in post_type, filename, title?, alt?, attach_to_post_id?, local_path?
@@ -107,7 +118,7 @@ final class UploadEndpoint {
 		if ( '' !== $local && ( strlen( $local ) > 1000 || false !== strpos( $local, "\0" ) || 1 !== preg_match( '/\.(jpe?g|png|webp)$/i', $local ) ) ) {
 			$local = '';
 		}
-		$file_arg = '' !== $local ? '@' . escapeshellarg( $local ) : '@"<写真のファイルのパス>"';
+		$file_arg = '' !== $local ? '@' . self::shell_quote( $local ) : '@"<写真のファイルのパス>"';
 		$command  = 'curl -sS -X POST -H ' . escapeshellarg( 'Content-Type: application/octet-stream' ) . $header . ' --data-binary ' . $file_arg . ' ' . escapeshellarg( $url );
 		return array(
 			'data'     => array(
