@@ -147,6 +147,36 @@ t( 'mismatch：修飾の中の「が」は主語と取らない', array() === hi
 t( 'mismatch：主語が家・住まいなら当たらない', array() === hits( array( '概要' => 'あわせて雨樋も塗装し、コケの目立っていた住まいは、明るい外観に生まれ変わりました。家全体が明るい外観になりました。' ), 'mismatch' ) );
 t( 'mismatch：汚れ・コケが落ちる、外壁が〜色になる、色あせが進んで性能が落ちるは当たらない', array() === hits( array( '施工後' => '高圧洗浄で汚れやコケが落ち、外壁はクリーム色になりました。色あせた外壁を塗り替えました。色あせが進んで防水性能が落ちていました。' ), 'mismatch' ) );
 
+t( 'mismatch：コケ・汚れを塗り替えると当たり、落としてから塗り替えるは当たらない（0.9.28）', 1 === count( hits( array( '説明文' => '外壁全体の色あせと一部のコケを高圧洗浄後に塗り替えました。' ), 'mismatch' ) ) && array() === hits( array( '概要' => 'コケを高圧洗浄で落としてから塗り替えました。汚れを除去し、外壁を塗り直しました。' ), 'mismatch' ) );
+t( 'mismatch：「剥がれ」の「が」は主語と取らない（0.9.28）', array() === hits( array( '題名' => '築30年、ヒビ割れ・剥がれを補修して雨漏りを防ぎ、エバーグリーンの外観に一新' ), 'mismatch' ) );
+
+// ---- ほかの記事と比べる（0.9.28）：見本の写し・ほかの記事と同じ言い回し・段落の書き出し ----
+$mk = static fn( array $fields ): array => array_map( static fn( $w, $t ) => array( 'where' => $w, 'text' => $t ), array_keys( $fields ), array_values( $fields ) );
+// 比べる相手の記事に入れる、下書きと重ならない文（長い欄にするため）。
+$e1 = '梅雨の前に工事を終えたいとのことで、日程を早めに組み、雨の日の予備日も二日ほど取っておく形で進めていきました。';
+$e2 = '庭の植木には、塗料が飛ばないよう大きなシートを掛け、作業の終わりには毎日外して、日に当たるようにしておきました。';
+$e3 = '駐車場の車は、工事の間だけ近くの月極めの場所に移していただき、鍵の受け渡しの時刻も前の日のうちに決めておきました。';
+$ex_r  = $mk( array( '概要' => "築25年を迎え、外壁にはヒビ割れが目立っていました。\n\n" . $e1 . $e2, 'ご提案内容' => '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねる施工内容をご提案しました。' . $e2 . $e3, '担当スタッフ › コメント' => '地域に密着した職人直営だからこそ、現地調査から施工まで自社で一貫して行います。' . $e3 . $e1 ) );
+$oth   = array( array( 'id' => 900, 'title' => '見本の記事', 'exemplar' => true, 'reading' => $ex_r ) );
+$draft = $mk( array( '概要' => "築30年を迎え、外壁の色あせが目立っていました。\n\n" . $pad3 . $pad2, 'ご提案内容' => '外壁は北面にコケが多かったため、塗り残しやムラが出ないよう細部まで確かめながら塗り重ねました。' . $pad, '担当スタッフ › コメント' => '地域に密着した職人直営だからこそ、現地調査から施工まで自社で一貫して行います。' . $pad2 ) );
+$policy_txt = '- 結びの定型の文：地域に密着した職人直営だからこそ、現地調査から施工まで自社で一貫して行います。';
+$cf = R::cross_findings( $draft, $oth, $policy_txt );
+$ck = array_count_values( array_column( $cf, 'kind' ) );
+t( 'cross：見本と同じ言い回し・同じ書き出しで当たる（数字は違ってもよい）', 1 === ( $ck['copy_exemplar'] ?? 0 ) && 1 === ( $ck['shared_opening'] ?? 0 ) && 2 === count( $cf ) && str_contains( $cf[0]['excerpt'], '確かめながら' ) && str_contains( $cf[0]['message'], 'ID 900' ), json_encode( $cf, JSON_UNESCAPED_UNICODE ) );
+t( 'cross：方針に書いてある言い回し（結びの定型の文）は当たらない', array() === array_filter( $cf, static fn( $f ) => str_contains( $f['where'], 'スタッフ' ) ) );
+t( 'cross：比べる記事がなければ何も返さない', array() === R::cross_findings( $draft, array(), $policy_txt ) );
+$proc  = $mk( array( '施工中セクション › テキスト' => '下塗り・中塗り・上塗りの3回塗りで仕上げました。水性ケンエースとダイヤナチュラルウレタンを使いました。' . $pad ) );
+$proc2 = $mk( array( '施工中セクション › テキスト' => '下塗り・中塗り・上塗りの3回塗りで仕上げました。水性ケンエースとダイヤナチュラルウレタンを使いました。' . $e1 ) );
+t( 'cross：工程・材料の名前の並びと「使いました」だけの一致は当たらない', array() === R::cross_findings( $proc, array( array( 'id' => 901, 'title' => 'A', 'exemplar' => false, 'reading' => $proc2 ) ) ) );
+$o1 = array( 'id' => 902, 'title' => '別の家', 'exemplar' => false, 'reading' => $mk( array( '概要' => "築20年を迎え、雨樋の傷みが目立っていました。\n\n" . $e2 . $e3 ) ) );
+$o2 = array( 'id' => 903, 'title' => '別の家2', 'exemplar' => false, 'reading' => $mk( array( '概要' => "築40年を迎え、屋根の色あせが進んでいました。\n\n" . $e3 . $e1 ) ) );
+$o3 = array( 'id' => 904, 'title' => '別の家3', 'exemplar' => false, 'reading' => $mk( array( '概要' => "西日の当たる面から色あせが進んでいました。\n\n" . $e1 . $e2 ) ) );
+$op = static fn( array $others ): int => count( array_filter( R::cross_findings( $draft, $others ), static fn( $f ) => 'shared_opening' === $f['kind'] ) );
+t( 'cross：書き出しは、見本でない記事なら2本以上と同じときだけ（比べる記事が1本なら1本）', 0 === $op( array( $o1, $o3 ) ) && 1 === $op( array( $o1, $o2, $o3 ) ) && 1 === $op( array( $o1 ) ) );
+$sa = R::cross_findings( $draft, array( array( 'id' => 905, 'title' => '外壁塗装の家', 'exemplar' => false, 'reading' => $ex_r ) ), $policy_txt );
+t( 'cross：見本でない記事との一致は same_as_other（工程の事実なら同じ言葉でよいと伝える）', 1 === count( array_filter( $sa, static fn( $f ) => 'same_as_other' === $f['kind'] && str_contains( $f['message'], 'ID 905' ) && str_contains( $f['message'], '同じ言葉でかまいません' ) ) ), json_encode( $sa, JSON_UNESCAPED_UNICODE ) );
+t( 'cross：お客様の声・説明文は比べない', array() === R::cross_findings( $mk( array( 'お客様からの声' => '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねてくれました。' . $pad, 'ディスクリプション' => '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねた施工事例です。' . $pad2 ) ), $oth ) );
+
 // ---- 全体：数・保存の返事の1行 ----
 $all = R::findings( array( array( 'where' => 'A', 'text' => '外壁の塗膜の剥がれの補修から始めました。' ) ) );
 t( 'counts：0 の種類も入れる', 1 === R::counts( $all )['no_chain'] && 0 === R::counts( $all )['same_content'] && count( R::KINDS ) === count( R::counts( $all ) ) );

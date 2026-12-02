@@ -762,6 +762,10 @@ final class Command {
 		$this->check( 'T71 通読の checklist（制作方針の「保存の前の確かめ」「通読」の節を取り出す）', "# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2" === Policies::sections( "# 守る決まり\n- 決まり\n# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2\n# このサイトの設定\n- 設定", Policies::REVIEW_HEADINGS ) && '' === Policies::sections( "# 守る決まり\n- 決まり", Policies::REVIEW_HEADINGS ), 'このサイトの方針：' . implode( '、', $cl ) );
 		$this->check( 'T72 保存の返事・手順・review-draft の返事が通読を案内する', false !== mb_strpos( Abilities::NEXT_AFTER_SAVE, 'review-draft' ) && false !== mb_strpos( implode( '', Abilities::STEPS ), 'review-draft' ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, '1文だけの差し替えで済ませない' ) && in_array( Abilities::REVIEW_DRAFT, Abilities::TOOLS, true ) );
 
+		$xr = static fn( string $t ): array => array( array( 'where' => 'ご提案内容', 'text' => $t ) );
+		$xf = DraftReview::cross_findings( $xr( '北面にコケが多かったため、塗り残しやムラが出ないよう細部まで確かめながら塗り重ねました。' . $pad_a ), array( array( 'id' => 1, 'title' => '見本', 'exemplar' => true, 'reading' => $xr( '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねる施工内容をご提案しました。' . $pad_b ) ) ) );
+		$this->check( 'T73 ほかの記事と比べる（見本の写しで当たり、比べる記事がなければ何も返さない）', 1 === count( $xf ) && 'copy_exemplar' === $xf[0]['kind'] && array() === DraftReview::cross_findings( $xr( $pad_a ), array() ) && in_array( 'shared_opening', DraftReview::KINDS, true ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, 'copy_exemplar' ), wp_json_encode( $xf ) );
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

@@ -47,9 +47,22 @@ final class DraftReview {
 	public const OVERUSE_MANY = 4;
 	/** 返す指摘の上限（多すぎると AI が読み切れない。数は counts で全部返す）。 */
 	public const MAX_FINDINGS = 100;
+	/**
+	 * ほかの記事と比べる（0.9.28）。見本の記事・ほかの記事と同じ言い回しの最小の字数（句読点を除き、数字は1字に数える）と、
+	 * その中のひらがなの最小の字数（商品名・工程名だけの一致は数えない）。
+	 */
+	public const COPY_MIN  = 12;
+	public const COPY_KANA = 3;
+	/** 段落の書き出しを比べる字数（句読点を除き、数字は1字に数える）。 */
+	public const OPEN_LEN = 6;
+	/** 段落の書き出しが、見本の記事でない記事のこの本数以上と同じなら知らせる（比べる記事がそれより少なければ1本）。見本の記事と同じなら1本で知らせる。 */
+	public const OPEN_POSTS = 2;
+	/** 比べるほかの記事の本数（更新の新しい順。見本の記事は別に足す）と、返す指摘の上限。 */
+	public const CROSS_POSTS    = 10;
+	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -92,6 +105,8 @@ final class DraftReview {
 		array( 'subject', '主語と述語がずれています（%s：外観になるのは家・住まいで、外壁・色・印象は外観になりません）。部位や色を主語にするなら「〜色になりました」「〜に塗り替わりました」、外観を言うなら主語を家・住まいにしてください。' ),
 		array( '/(?:グレー|色|色あせ|印象|外壁|壁)を[^。、]{0,30}外観に(?:し|仕上げ|変え)/u', '言葉の組み合わせがずれています（%s：外壁・色を外観にする形）。「外壁を〜色に塗り替えました」か「〜の外観に仕上げました」の主語・目的語を家・住まいにしてください。' ),
 		array( '/色あせ(?:[やと][^。、がをもで]{1,4})?(?:が|を|も)(?:取れ|落ち|落と|洗い|消え)/u', '症状と直し方が合っていません（%s）。色あせは洗っても取れず、塗り替えで直ります。洗って落ちるのは汚れ・コケ・カビです。' ),
+		// 0.9.28：「色あせと一部のコケを高圧洗浄後に塗り替え」（Codex の下書き）。間に「落とし」「除去」などがあれば、洗ってから塗った話なので当てない。
+		array( '/(?:コケ|苔|カビ|藻|汚れ|黒ずみ)を(?:(?!落と|除去|取り除|洗い流|取っ|取れ)[^。、])*?塗り(?:替え|直)/u', '症状と直し方が合っていません（%s）。コケ・カビ・汚れは洗って落とすもので、塗り替えるのは色あせた外壁（塗膜）です。「コケを落とし、色あせた外壁を塗り替え」のように分けてください。' ),
 	);
 	/** 「〜は（が）…外観に変わりました」の述語。 */
 	private const APPEAR_RE = '/外観(?:に|へ)(?:と)?(?:変わ|な[りっ]|生まれ変わ|仕上が|一新)/u';
@@ -705,7 +720,8 @@ final class DraftReview {
 		}
 		$before = substr( $s, 0, $p[0][1] );
 		// 主題の「は」を先に見る（「色がそろった外観」のような修飾の中の「が」を主語と取らないため）。なければ「が」。
-		if ( ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)は/u', $before, $m, PREG_OFFSET_CAPTURE ) && ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)が/u', $before, $m, PREG_OFFSET_CAPTURE ) ) {
+		// 「剥がれ」「広がり」の「が」は言葉の一部なので、後ろが「ら・り・る・れ・ろ・さ・し・す・せ・そ・っ」の「が」は主語と取らない（0.9.28）。
+		if ( ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)は/u', $before, $m, PREG_OFFSET_CAPTURE ) && ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)が(?![らりるれろさしすせそっ])/u', $before, $m, PREG_OFFSET_CAPTURE ) ) {
 			return '';
 		}
 		$last = end( $m[1] );
@@ -885,6 +901,272 @@ final class DraftReview {
 			);
 		}
 		return $out;
+	}
+
+	// ---- ほかの記事と比べる（0.9.28） -----------------------------------------------
+
+	/**
+	 * ほかの記事と比べる（0.9.28）。
+	 *
+	 * 見本の記事を読ませると、AI は組み立てだけでなく言い回しも寄せる。何本も作ると、書き出し（「築○年を迎え」「塗装にあたっては、」）や
+	 * 評価の言葉（「確かめながら」「外観になりました」）が全部の記事にそろう（制作中のサイトで、人が後から1本ずつ直していた）。
+	 * 1本ずつ見ていても気づけないので、同じ投稿タイプの記事と比べて知らせる。組み立て（欄の並び・写真の置き方・表記）はそろってよく、
+	 * 制作方針に書いてある言い回し（結びの定型の文・表記・工程の名前）は知らせない。
+	 *
+	 * @param list<array{where:string,text:string}>                                                $reading 下書き
+	 * @param list<array{id:int,title:string,exemplar:bool,reading:list<array{where:string,text:string}>}> $others  比べる記事（見本の記事は exemplar）
+	 * @param string                                                                               $allowed 制作方針の文（ここにある言い回しは知らせない）
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function cross_findings( array $reading, array $others, string $allowed = '' ): array {
+		if ( array() === $others ) {
+			return array();
+		}
+		$policy = self::policy_grams( $allowed );
+		$mine   = self::cross_fields( $reading );
+		$theirs = array();
+		foreach ( $others as $k => $o ) {
+			$theirs[ $k ] = self::cross_fields( (array) $o['reading'] );
+		}
+		$copy = self::copy_runs( $mine, $others, $theirs, $policy );
+		$out  = array();
+		// 種類ごとに CROSS_KIND_MAX 件まで（一つの種類で埋まって、ほかの種類が返らないことがないように）。
+		foreach ( array(
+			array_values( array_filter( $copy, static fn( $x ) => 'copy_exemplar' === $x['kind'] ) ),
+			array_values( array_filter( $copy, static fn( $x ) => 'same_as_other' === $x['kind'] ) ),
+			self::shared_openings( $mine, $others, $theirs, $policy ),
+		) as $list ) {
+			$out = array_merge( $out, array_slice( $list, 0, self::CROSS_KIND_MAX ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * 比べる欄（長い欄。検索結果の説明文とお客様の声は除く＝説明文は要約、声はお客様の言葉）。where・役割（番号を外した欄の名前）・比べる形の文。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,role:string,text:string,n:string}>
+	 */
+	private static function cross_fields( array $reading ): array {
+		$out = array();
+		foreach ( self::long_fields( $reading ) as $r ) {
+			if ( preg_match( '/お客様(?:から)?の声|お客様からの声/u', $r['where'] ) ) {
+				continue;
+			}
+			$out[] = array(
+				'where' => $r['where'],
+				'role'  => (string) preg_replace( '/（\d+番目）/u', '', $r['where'] ),
+				'text'  => $r['text'],
+				'n'     => self::cross_norm( $r['text'] ),
+			);
+		}
+		return $out;
+	}
+
+	/** 比べる形：文の終わりと改行は \x01、句読点を除き、数字のつながりは # の1字にする（築25年と築30年を同じに見る）。 */
+	private static function cross_norm( string $text ): string {
+		$t = (string) preg_replace( '/[。！？\n]+/u', "\x01", $text );
+		$t = self::norm( $t );
+		return (string) preg_replace( '/[0-9０-９]+(?:[.．][0-9０-９]+)?/u', '#', $t );
+	}
+
+	/**
+	 * 制作方針の文の COPY_MIN 字のつながりの集まり（方針に書いてある言い回しを除くため）。
+	 *
+	 * @return array<string,bool>
+	 */
+	private static function policy_grams( string $allowed ): array {
+		$set = array();
+		foreach ( explode( "\x01", self::cross_norm( $allowed ) ) as $piece ) {
+			$c = self::chars( $piece );
+			for ( $i = 0, $n = count( $c ); $i + self::COPY_MIN <= $n; $i++ ) {
+				$set[ implode( '', array_slice( $c, $i, self::COPY_MIN ) ) ] = true;
+			}
+		}
+		return $set;
+	}
+
+	/**
+	 * 方針の言い回しにかかる字を、ほかと一致しない印に替える（$m は側ごとに違う印。文の終わりの \x01 も側ごとに替える）。
+	 *
+	 * @param array<string,bool> $policy
+	 * @return list<string>
+	 */
+	private static function masked( string $n, array $policy, string $m ): array {
+		$c     = self::chars( $n );
+		$cnt   = count( $c );
+		$cover = array();
+		if ( array() !== $policy ) {
+			for ( $i = 0; $i + self::COPY_MIN <= $cnt; $i++ ) {
+				if ( isset( $policy[ implode( '', array_slice( $c, $i, self::COPY_MIN ) ) ] ) ) {
+					for ( $k = $i; $k < $i + self::COPY_MIN; $k++ ) {
+						$cover[ $k ] = true;
+					}
+				}
+			}
+		}
+		foreach ( $c as $i => $ch ) {
+			if ( isset( $cover[ $i ] ) || "\x01" === $ch ) {
+				$c[ $i ] = $m;
+			}
+		}
+		return $c;
+	}
+
+	/**
+	 * 言い回しとして数える一致か（漢字・カタカナ2字以上と、つなぎのひらがな COPY_KANA 字以上）。
+	 * つなぎのひらがなは、漢字・カタカナの言葉のすぐ後の1字（送り仮名・助詞）を除いて数える。「下塗り・中塗り・上塗りの3回塗り」
+	 * 「外壁全体を高圧洗浄し」のような工程・部位の名前の並びは、どの記事にも出て当然なので数えない。
+	 */
+	private static function is_phrase_run( string $run ): bool {
+		return preg_match_all( '/[\p{Han}\p{Katakana}ー]/u', $run ) >= 2 && self::joint_kana( $run ) >= self::COPY_KANA;
+	}
+
+	/**
+	 * つなぎのひらがなの字数（漢字・カタカナの言葉と、そのすぐ後の1字、文の終わりの「ました・ます・です」を除いたひらがな）。
+	 * 「水性ケンエースとダイヤナチュラルウレタンを使いました」のように、同じ材料を使った事実の文は数えない。
+	 */
+	private static function joint_kana( string $run ): int {
+		$t = (string) preg_replace( '/(?:ました|ます|でした|です)/u', '', $run );
+		return (int) preg_match_all( '/[ぁ-ゖ]/u', (string) preg_replace( '/[\p{Han}\p{Katakana}ー#]+[ぁ-ゖ]?/u', '', $t ) );
+	}
+
+	/**
+	 * 見本の記事・ほかの記事と同じ言い回し（COPY_MIN 字以上）。下書きの欄と相手の記事の組ごとに1件（一番長い一致）。
+	 *
+	 * @param list<array{where:string,role:string,text:string,n:string}>       $mine
+	 * @param list<array{id:int,title:string,exemplar:bool}>                     $others
+	 * @param array<int,list<array{where:string,role:string,text:string,n:string}>> $theirs
+	 * @param array<string,bool>                                                $policy
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function copy_runs( array $mine, array $others, array $theirs, array $policy ): array {
+		$out = array();
+		foreach ( $mine as $f ) {
+			$a    = self::masked( $f['n'], $policy, "\x03" );
+			$hits = array();
+			foreach ( $others as $k => $o ) {
+				$best = '';
+				$bw   = '';
+				foreach ( $theirs[ $k ] as $g ) {
+					foreach ( self::common_runs( $a, self::masked( $g['n'], $policy, "\x04" ), self::COPY_MIN ) as $run ) {
+						if ( mb_strlen( $run ) > mb_strlen( $best ) && self::is_phrase_run( $run ) ) {
+							$best = $run;
+							$bw   = $g['where'];
+						}
+					}
+				}
+				if ( '' !== $best ) {
+					$hits[] = array( $best, $k, $bw );
+				}
+			}
+			// 同じ言い回し（COPY_MIN 字以上重なるもの）は1件にまとめ、出た記事を並べる。
+			usort( $hits, static fn( $x, $y ) => mb_strlen( $y[0] ) <=> mb_strlen( $x[0] ) );
+			$groups = array();
+			foreach ( $hits as $h ) {
+				foreach ( $groups as &$grp ) {
+					if ( array() !== self::common_runs( self::chars( $h[0] ), self::chars( $grp[0] ), self::COPY_MIN ) ) {
+						$grp[1][] = $h;
+						continue 2;
+					}
+				}
+				unset( $grp );
+				$groups[] = array( $h[0], array( $h ) );
+			}
+			unset( $grp );
+			foreach ( $groups as [ $run, $list ] ) {
+				$ex   = array_values( array_filter( $list, static fn( $h ) => ! empty( $others[ $h[1] ]['exemplar'] ) ) );
+				$rest = array_values( array_filter( $list, static fn( $h ) => empty( $others[ $h[1] ]['exemplar'] ) ) );
+				$names = array();
+				if ( array() !== $ex ) {
+					$names[] = '見本の記事（ID ' . (int) $others[ $ex[0][1] ]['id'] . '）の『' . $ex[0][2] . '』';
+				}
+				if ( array() !== $rest ) {
+					$names[] = 'ほかの記事 ' . count( $rest ) . ' 本（ID ' . implode( '・', array_map( static fn( $h ) => (int) $others[ $h[1] ]['id'], $rest ) ) . '）';
+				}
+				$out[] = array(
+					'where'   => $f['where'],
+					'kind'    => array() !== $ex ? 'copy_exemplar' : 'same_as_other',
+					'message' => implode( 'と、', $names ) . 'と同じ言い回しです。' . ( array() !== $ex
+						? '見本からは組み立てだけを見て、文はこの家の事実で書いてください（見本の文をなぞらない）。'
+						: '工程・材料の事実が同じなら同じ言葉でかまいません。評価・説明・一般論の言い回しなら、何本も並ぶと型に見えるので、この家の事実で書き直してください。' ),
+					'excerpt' => '「' . self::cut( self::cross_span( $f['text'], $run ), 50 ) . '」',
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 段落の書き出し（OPEN_LEN 字）が、見本の記事、またはほかの記事 OPEN_POSTS 本以上の同じ欄の段落の書き出しと同じ。
+	 * 施工中の欄は工程の話で書き出しが似るのが自然なので比べない。
+	 *
+	 * @param list<array{where:string,role:string,text:string,n:string}>       $mine
+	 * @param list<array{id:int,title:string,exemplar:bool}>                     $others
+	 * @param array<int,list<array{where:string,role:string,text:string,n:string}>> $theirs
+	 * @param array<string,bool>                                                $policy
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function shared_openings( array $mine, array $others, array $theirs, array $policy ): array {
+		$open = static function ( array $f ): array {
+			$res = array();
+			if ( preg_match( '/施工中/u', $f['where'] ) ) {
+				return $res;
+			}
+			foreach ( preg_split( "/\n\s*\n/u", $f['text'] ) ?: array() as $para ) {
+				$n = str_replace( "\x01", '', self::cross_norm( $para ) );
+				if ( mb_strlen( $n ) >= self::OPEN_LEN ) {
+					$res[ mb_substr( $n, 0, self::OPEN_LEN ) ] = trim( $para );
+				}
+			}
+			return $res;
+		};
+		$pol_text = implode( "\x01", array_keys( $policy ) );
+		$plain    = count( array_filter( $others, static fn( $o ) => empty( $o['exemplar'] ) ) );
+		$need     = max( 1, min( self::OPEN_POSTS, $plain ) );
+		$heads    = array();
+		foreach ( $others as $k => $o ) {
+			foreach ( $theirs[ $k ] as $g ) {
+				foreach ( array_keys( $open( $g ) ) as $h ) {
+					$heads[ $g['role'] ][ (string) $h ][ $k ] = true;
+				}
+			}
+		}
+		$out = array();
+		foreach ( $mine as $f ) {
+			foreach ( $open( $f ) as $head => $para ) {
+				$head = (string) $head;
+				if ( ! preg_match( '/[ぁ-ゖ]/u', $head ) || false !== mb_strpos( $pol_text, $head ) ) {
+					continue;
+				}
+				$ids = array();
+				$ex  = false;
+				foreach ( array_keys( $heads[ $f['role'] ][ $head ] ?? array() ) as $k ) {
+					$ids[] = (int) $others[ $k ]['id'] . ( ! empty( $others[ $k ]['exemplar'] ) ? '（見本）' : '' );
+					$ex    = $ex || ! empty( $others[ $k ]['exemplar'] );
+				}
+				if ( array() === $ids || ( ! $ex && count( $ids ) < $need ) ) {
+					continue;
+				}
+				$out[] = array(
+					'where'   => $f['where'],
+					'kind'    => 'shared_opening',
+					'message' => '段落の書き出しが、ほかの記事 ' . count( $ids ) . ' 本（ID ' . implode( '・', $ids ) . '）の同じ欄と同じです。何本も並ぶと書き出しがそろって見えるので、この記事の事実（症状・場所・お客様の気持ちなど）から書き出してください。',
+					'excerpt' => '「' . self::cut( $para, 30 ) . '」',
+				);
+			}
+		}
+		return $out;
+	}
+
+	/** 比べる形で見つけた言い回しを、元の文の形で返す（# は数字のつながりに戻す）。 */
+	private static function cross_span( string $text, string $run ): string {
+		$parts = array();
+		foreach ( self::chars( $run ) as $c ) {
+			$parts[] = '#' === $c ? '[0-9０-９]+(?:[.．][0-9０-９]+)?' : preg_quote( $c, '/' );
+		}
+		$re = implode( '[\\s　、，,・「」『』（）()【】：:；;"“”\'’。！？]*', $parts );
+		return preg_match( '/' . $re . '/u', $text, $m ) ? $m[0] : $run;
 	}
 
 	// ---- 部品 ---------------------------------------------------------------------

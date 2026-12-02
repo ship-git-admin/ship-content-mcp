@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.27
+Stable tag: 0.9.28
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.28 =
+* review-draft の findings に、ほかの記事と比べる確かめを足した：見本の記事と同じ言い回し（copy_exemplar）、同じ投稿タイプのほかの記事と同じ言い回し（same_as_other）、段落の書き出しがそろう（shared_opening）。見本の記事は投稿タイプ別の制作方針の「見本」の行にある投稿の番号で見分ける。制作方針に書いてある言い回し（結びの定型の文など）と、工程・材料の名前の並びは知らせない。
+* mismatch に「コケ・汚れを…塗り替え」を足し、「剥がれ」の「が」を主語と取り違える誤りを直した。
 
 = 0.9.27 =
 * review-draft の findings に mismatch（「外壁は〜外観に変わりました」の主語と述語のずれ、「色あせが取れ」の症状と直し方のずれ）を足した。

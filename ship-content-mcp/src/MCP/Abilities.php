@@ -988,7 +988,7 @@ final class Abilities {
 	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
 
 	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
-	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。';
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
 
 	/**
 	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。
@@ -1005,7 +1005,7 @@ final class Abilities {
 		$post_id   = (int) ( $input['post_id'] ?? 0 );
 		$got       = PostReader::get( $post_type, $post_id );
 		$reading   = self::reading_of( $got['data'] );
-		$findings  = DraftReview::findings( $reading );
+		$findings  = self::all_findings( $post_type, $post_id, $reading );
 		$meta      = array(
 			'next'           => self::NEXT_AFTER_REVIEW,
 			'counts'         => DraftReview::counts( $findings ),
@@ -1025,6 +1025,88 @@ final class Abilities {
 			'warnings' => $got['warnings'],
 			'meta'     => $meta,
 		);
+	}
+
+	/**
+	 * 下書きの確かめ（記事の中の確かめと、ほかの記事との比べ。0.9.28）。ほかの記事が読めないときは、記事の中の確かめだけ返す。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function all_findings( string $post_type, int $post_id, array $reading ): array {
+		$findings = DraftReview::findings( $reading );
+		try {
+			$p     = Policies::get();
+			$cross = DraftReview::cross_findings(
+				$reading,
+				self::cross_others( $post_type, $post_id, (string) ( $p['types'][ $post_type ]['text'] ?? '' ) ),
+				(string) ( $p['site']['text'] ?? '' ) . "\n" . (string) ( $p['types'][ $post_type ]['text'] ?? '' )
+			);
+		} catch ( \Throwable $e ) {
+			$cross = array();
+		}
+		// 記事全体の話（same_content〜stock_phrase）の後、欄ごとの話の前に入れる。
+		$head = array();
+		$tail = array();
+		foreach ( $findings as $f ) {
+			if ( in_array( $f['kind'], array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase' ), true ) ) {
+				$head[] = $f;
+			} else {
+				$tail[] = $f;
+			}
+		}
+		return array_merge( $head, $cross, $tail );
+	}
+
+	/**
+	 * 比べる記事（0.9.28）：制作方針に書かれた見本の記事と、同じ投稿タイプの記事（公開・下書きなど。更新の新しい順に CROSS_POSTS 本）。
+	 * 見本の記事は、投稿タイプ別の方針の「見本」と書いた行にある投稿の番号（3桁以上）で、その投稿タイプの記事のもの。
+	 *
+	 * @return list<array{id:int,title:string,exemplar:bool,reading:list<array{where:string,text:string}>}>
+	 */
+	private static function cross_others( string $post_type, int $post_id, string $type_policy ): array {
+		$ex = array();
+		foreach ( preg_split( '/\R/u', $type_policy ) ?: array() as $line ) {
+			if ( false === mb_strpos( $line, '見本' ) || ! preg_match_all( '/(?<![0-9０-９])([0-9]{3,})(?![0-9])/u', $line, $m ) ) {
+				continue;
+			}
+			foreach ( $m[1] as $id ) {
+				$id = (int) $id;
+				if ( $id !== $post_id && get_post_type( $id ) === $post_type ) {
+					$ex[ $id ] = true;
+				}
+			}
+		}
+		$ex = array_keys( $ex );
+		$q  = new \WP_Query(
+			array(
+				'post_type'           => $post_type,
+				'post_status'         => PostReader::READABLE_STATUSES,
+				'posts_per_page'      => DraftReview::CROSS_POSTS,
+				'post__not_in'        => array_merge( array( $post_id ), $ex ),
+				'orderby'             => 'modified',
+				'order'               => 'DESC',
+				'fields'              => 'ids',
+				'ignore_sticky_posts' => true,
+				'no_found_rows'       => true,
+				'suppress_filters'    => true,
+			)
+		);
+		$out = array();
+		foreach ( array_merge( $ex, array_map( 'intval', $q->posts ) ) as $id ) {
+			try {
+				$data = PostReader::get( $post_type, $id )['data'];
+			} catch ( \Throwable $e ) {
+				continue;
+			}
+			$out[] = array(
+				'id'       => $id,
+				'title'    => (string) ( $data['post']['title'] ?? '' ),
+				'exemplar' => in_array( $id, $ex, true ),
+				'reading'  => self::reading_of( $data ),
+			);
+		}
+		return $out;
 	}
 
 	/**
@@ -1048,7 +1130,7 @@ final class Abilities {
 			return array();
 		}
 		try {
-			$n = count( DraftReview::findings( self::reading_of( PostReader::get( $post_type, $post_id )['data'] ) ) );
+			$n = count( self::all_findings( $post_type, $post_id, self::reading_of( PostReader::get( $post_type, $post_id )['data'] ) ) );
 		} catch ( \Throwable $e ) {
 			return array();
 		}
