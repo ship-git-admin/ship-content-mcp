@@ -139,6 +139,12 @@ t( 'off_role：道筋が長くても「テキスト」のすぐ上で見分け�
 t( 'off_role：スタッフのコメントの点検のすすめは当たらない', array() === hits( array( '担当スタッフ › コメント' => '10年ほどたったら、早めに点検してみてください。' ), 'off_role' ) );
 t( 'off_role：スタッフのコメントで工程を並べ直すと当たる', 1 === count( hits( array( '担当スタッフ › コメント' => '高圧洗浄で汚れを落とし、3回塗りで仕上げました。明るい外壁になりました。' ), 'off_role' ) ) );
 
+// ---- mismatch（0.9.27）：言葉の組み合わせのずれ ----
+$mm = hits( array( '施工後セクション › テキスト' => 'くすんだグレーだった外壁は、クリーム色の落ち着いた外観に変わりました。外壁の色あせが取れ、明るくなりました。' ), 'mismatch' );
+t( 'mismatch：「外壁は〜外観に変わりました」と「色あせが取れ」で当たる', 2 === count( $mm ) && str_contains( $mm[0]['message'], '主語と述語' ) && str_contains( $mm[1]['message'], '色あせ' ), json_encode( $mm, JSON_UNESCAPED_UNICODE ) );
+t( 'mismatch：主語が家・住まいなら当たらない', array() === hits( array( '概要' => 'あわせて雨樋も塗装し、コケの目立っていた住まいは、明るい外観に生まれ変わりました。家全体が明るい外観になりました。' ), 'mismatch' ) );
+t( 'mismatch：汚れ・コケが落ちる、外壁が〜色になるは当たらない', array() === hits( array( '施工後' => '高圧洗浄で汚れやコケが落ち、外壁はクリーム色になりました。色あせた外壁を塗り替えました。' ), 'mismatch' ) );
+
 // ---- 全体：数・保存の返事の1行 ----
 $all = R::findings( array( array( 'where' => 'A', 'text' => '外壁の塗膜の剥がれの補修から始めました。' ) ) );
 t( 'counts：0 の種類も入れる', 1 === R::counts( $all )['no_chain'] && 0 === R::counts( $all )['same_content'] && count( R::KINDS ) === count( R::counts( $all ) ) );

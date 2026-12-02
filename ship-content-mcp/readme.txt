@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.26
+Stable tag: 0.9.27
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,9 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.27 =
+* review-draft の findings に mismatch（「外壁は〜外観に変わりました」の主語と述語のずれ、「色あせが取れ」の症状と直し方のずれ）を足した。
 
 = 0.9.26 =
 * review-draft の findings に3つの確かめを足した：同じ言い回しが多くの欄に出る（phrase_spread）、同じ評価の言葉の使いすぎ（word_overuse：統一感・そろえる・守る・確かめる・安心・きれい など）、欄の役割からのはみ出し（off_role：施工後に工程、施工前に直し方、施工中に仕上がり、点検のすすめがスタッフのコメント以外に、スタッフのコメントで工程を並べ直す）。

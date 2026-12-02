@@ -49,7 +49,7 @@ final class DraftReview {
 	public const MAX_FINDINGS = 100;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'off_role', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -83,6 +83,14 @@ final class DraftReview {
 		array( '/施工中[^›\/]*› テキスト(?:（\d+番目）)?$/u', '/仕上がりました|生まれ変わ|一新|見違え|統一感|一体感|まとまりのある/u', '施工中の欄に仕上がりの話（%s）があります。施工中は工程ごとの作業と目的にし、仕上がりは施工後の欄に書いてください。' ),
 		array( '/スタッフ[^›\/]*› コメント(?:（\d+番目）)?$|担当スタッフ(?:（\d+番目）)?$/u', '/高圧洗浄|下塗り|中塗り|上塗り|回塗り|養生|ケレン|打ち替え/u', 'スタッフのコメントに工程の話（%s）があります。工程は施工中の欄に書いてあるので、スタッフのコメントでは並べ直さず、お施主様が気にされていた所がどうなったかをひと言で書いてください。' ),
 		array( '/施工[前中後][^›\/]*› テキスト(?:（\d+番目）)?$|コンセプト説明/u', '/点検|後回し|ご相談|お気軽|早めの|早めに|早い段階/u', 'この欄に点検・相談のすすめ（%s）があります。点検や早めの手入れのすすめ・一般論は、担当スタッフのコメントに1回だけ書いてください。' ),
+	);
+
+	/**
+	 * 言葉の組み合わせのずれ（0.9.27）。どの AI の下書きにも、読み手が「はっきりおかしい」と読んだ形。[ 正規表現, 知らせる文 ]。文ごと。
+	 */
+	private const MISMATCH = array(
+		array( '/(?:外壁|壁|屋根|軒天|雨樋|破風|鼻隠し|付帯部)(?:は|が)[^。]{0,50}?外観(?:に|へ)(?:と)?(?:変わ|な[りっ]|生まれ変わ|仕上が|一新)/u', '主語と述語がずれています（%s：外壁などの部位が「外観」になる形）。部位を主語にするなら「〜色になりました」「〜に塗り替わりました」、外観を言うなら主語を家・住まいにしてください。' ),
+		array( '/色あせ[^。]{0,8}?(?:が|を|も)(?:取れ|落ち|落と|洗い|消え)/u', '症状と直し方が合っていません（%s）。色あせは洗っても取れず、塗り替えで直ります。洗って落ちるのは汚れ・コケ・カビです。' ),
 	);
 
 	private const HEDGE_RE        = '/(?:可能性|場合|おそれ|恐れ|こと)(?:が|も)あります|かもしれません/u';
@@ -248,7 +256,7 @@ final class DraftReview {
 		$same = array_map( static fn( array $f ) => array_diff_key( $f, array_flip( array( '_a', '_sa', '_sb' ) ) ), $same );
 		$out  = array_merge( $same, $restate, self::phrase_spread( $reading ), self::word_overuse( $reading ), self::article_counts( $reading ) );
 		foreach ( $reading as $r ) {
-			$out = array_merge( $out, self::off_role( $r ), self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
+			$out = array_merge( $out, self::off_role( $r ), self::mismatch( $r ), self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
 		}
 		return $out;
 	}
@@ -653,6 +661,33 @@ final class DraftReview {
 				'message' => $what . 'が記事全体で ' . $total . ' 回あります（' . implode( '、', $list ) . '）。' . $fix,
 				'excerpt' => implode( '／', $ex ),
 			);
+		}
+		return $out;
+	}
+
+	/**
+	 * 言葉の組み合わせのずれ（MISMATCH）。文ごと、1文に1件。
+	 *
+	 * @param array{where:string,text:string} $r
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function mismatch( array $r ): array {
+		$out = array();
+		foreach ( self::sentences( $r['text'] ) as $s ) {
+			foreach ( self::MISMATCH as $rule ) {
+				if ( preg_match( $rule[0], $s, $m ) ) {
+					if ( preg_match( '/(?:住まい|家|建物|住宅|お宅)(?:は|が|全体が)/u', mb_substr( $m[0], 2 ) ) ) {
+						continue; // 途中で主語が家・住まいに変わっている（「雨樋も塗装し、…住まいは…外観に」）。
+					}
+					$out[] = array(
+						'where'   => $r['where'],
+						'kind'    => 'mismatch',
+						'message' => sprintf( $rule[1], '「' . self::cut( $m[0], 40 ) . '」' ),
+						'excerpt' => self::cut( $s, 80 ),
+					);
+					break;
+				}
+			}
 		}
 		return $out;
 	}
