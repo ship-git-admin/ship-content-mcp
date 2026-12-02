@@ -89,9 +89,14 @@ final class DraftReview {
 	 * 言葉の組み合わせのずれ（0.9.27）。どの AI の下書きにも、読み手が「はっきりおかしい」と読んだ形。[ 正規表現, 知らせる文 ]。文ごと。
 	 */
 	private const MISMATCH = array(
-		array( '/(?:外壁|壁|屋根|軒天|雨樋|破風|鼻隠し|付帯部)(?:は|が)[^。]{0,50}?外観(?:に|へ)(?:と)?(?:変わ|な[りっ]|生まれ変わ|仕上が|一新)/u', '主語と述語がずれています（%s：外壁などの部位が「外観」になる形）。部位を主語にするなら「〜色になりました」「〜に塗り替わりました」、外観を言うなら主語を家・住まいにしてください。' ),
-		array( '/色あせ[^。]{0,8}?(?:が|を|も)(?:取れ|落ち|落と|洗い|消え)/u', '症状と直し方が合っていません（%s）。色あせは洗っても取れず、塗り替えで直ります。洗って落ちるのは汚れ・コケ・カビです。' ),
+		array( 'subject', '主語と述語がずれています（%s：外観になるのは家・住まいで、外壁・色・印象は外観になりません）。部位や色を主語にするなら「〜色になりました」「〜に塗り替わりました」、外観を言うなら主語を家・住まいにしてください。' ),
+		array( '/(?:グレー|色|色あせ|印象|外壁|壁)を[^。、]{0,30}外観に(?:し|仕上げ|変え)/u', '言葉の組み合わせがずれています（%s：外壁・色を外観にする形）。「外壁を〜色に塗り替えました」か「〜の外観に仕上げました」の主語・目的語を家・住まいにしてください。' ),
+		array( '/色あせ(?:[やと][^。、がをもで]{1,4})?(?:が|を|も)(?:取れ|落ち|落と|洗い|消え)/u', '症状と直し方が合っていません（%s）。色あせは洗っても取れず、塗り替えで直ります。洗って落ちるのは汚れ・コケ・カビです。' ),
 	);
+	/** 「〜は（が）…外観に変わりました」の述語。 */
+	private const APPEAR_RE = '/外観(?:に|へ)(?:と)?(?:変わ|な[りっ]|生まれ変わ|仕上が|一新)/u';
+	/** 外観になってよい主語（語の終わり）。 */
+	private const APPEAR_OK = '/(?:家|宅|建物|住宅|全体|外観|見た目|姿)$/u';
 
 	private const HEDGE_RE        = '/(?:可能性|場合|おそれ|恐れ|こと)(?:が|も)あります|かもしれません/u';
 	private const HEDGE_DOUBLE_RE = '/(?:やすく|にくく)(?:なる|なって(?:しまう|いく))(?:可能性|おそれ|恐れ|場合|こと(?:が|も)あ)|かねない(?:可能性|おそれ|恐れ)|可能性が(?:ある|高い)(?:おそれ|恐れ|場合)|(?:おそれ|恐れ)がある(?:場合|可能性)/u';
@@ -675,14 +680,12 @@ final class DraftReview {
 		$out = array();
 		foreach ( self::sentences( $r['text'] ) as $s ) {
 			foreach ( self::MISMATCH as $rule ) {
-				if ( preg_match( $rule[0], $s, $m ) ) {
-					if ( preg_match( '/(?:住まい|家|建物|住宅|お宅)(?:は|が|全体が)/u', mb_substr( $m[0], 2 ) ) ) {
-						continue; // 途中で主語が家・住まいに変わっている（「雨樋も塗装し、…住まいは…外観に」）。
-					}
+				$hit = 'subject' === $rule[0] ? self::appear_subject( $s ) : ( preg_match( $rule[0], $s, $m ) ? $m[0] : '' );
+				if ( '' !== $hit ) {
 					$out[] = array(
 						'where'   => $r['where'],
 						'kind'    => 'mismatch',
-						'message' => sprintf( $rule[1], '「' . self::cut( $m[0], 40 ) . '」' ),
+						'message' => sprintf( $rule[1], '「' . self::cut( $hit, 40 ) . '」' ),
 						'excerpt' => self::cut( $s, 80 ),
 					);
 					break;
@@ -691,6 +694,29 @@ final class DraftReview {
 		}
 		return $out;
 	}
+
+	/**
+	 * 「Xは（が）…外観に変わりました」の X が家・住まいでなければ、X から述語までを返す（なければ空）。
+	 * X は、述語の前にある最後の「漢字・カタカナの語＋は」（なければ「＋が」）。その後に「住まい・家・建物（は・が）」があれば主語が変わったと見て返さない。
+	 */
+	private static function appear_subject( string $s ): string {
+		if ( ! preg_match( self::APPEAR_RE, $s, $p, PREG_OFFSET_CAPTURE ) ) {
+			return '';
+		}
+		$before = substr( $s, 0, $p[0][1] );
+		// 主題の「は」を先に見る（「色がそろった外観」のような修飾の中の「が」を主語と取らないため）。なければ「が」。
+		if ( ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)は/u', $before, $m, PREG_OFFSET_CAPTURE ) && ! preg_match_all( '/([\p{Han}\p{Katakana}ー]+)が/u', $before, $m, PREG_OFFSET_CAPTURE ) ) {
+			return '';
+		}
+		$last = end( $m[1] );
+		$from = $last[1];
+		$rest = substr( $before, $from + strlen( $last[0] ) );
+		if ( preg_match( self::APPEAR_OK, $last[0] ) || preg_match( '/(?:住まい|家|建物|住宅|お宅)(?:は|が)/u', $rest ) ) {
+			return '';
+		}
+		return substr( $s, $from, $p[0][1] + strlen( $p[0][0] ) - $from );
+	}
+
 
 	/**
 	 * ぼかしが二重になった言い方（「〜やすくなる可能性があります」など）。文ごと。
