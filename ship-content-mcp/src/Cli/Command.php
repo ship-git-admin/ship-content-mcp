@@ -766,6 +766,15 @@ final class Command {
 		$xf = DraftReview::cross_findings( $xr( '北面にコケが多かったため、塗り残しやムラが出ないよう細部まで確かめながら塗り重ねました。' . $pad_a ), array( array( 'id' => 1, 'title' => '見本', 'exemplar' => true, 'reading' => $xr( '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねる施工内容を、お客様にご提案しました。' . $pad_b ) ) ) );
 		$this->check( 'T73 ほかの記事と比べる（見本の写しで当たり、比べる記事がなければ何も返さない）', 1 === count( $xf ) && 'copy_exemplar' === $xf[0]['kind'] && array() === DraftReview::cross_findings( $xr( $pad_a ), array() ) && in_array( 'shared_opening', DraftReview::KINDS, true ) && false !== mb_strpos( Abilities::NEXT_AFTER_REVIEW, 'copy_exemplar' ), wp_json_encode( $xf ) );
 
+		$xo  = static fn( string $t ): array => array( array( 'where' => 'コンセプト説明文', 'text' => $t ) );
+		$xso = array_values(
+			array_filter(
+				DraftReview::cross_findings( $xo( "青葉市にある築25年のお住まいです。外壁の各所にヒビ割れが出ていました。\n\n" . $pad_a ), array( array( 'id' => 1, 'title' => '見本', 'exemplar' => true, 'reading' => $xo( "若葉市にある築30年のお住まいです。外壁には色あせが目立っていました。\n\n" . $pad_b . '雨の日は作業を休み、乾くのを待ってから次の工程に進みました。' ) ) ) ),
+				static fn( $f ) => 'shared_opening' === $f['kind']
+			)
+		);
+		$this->check( 'T74 段落の書き出しは地名・数字を伏せて比べる（青葉市にある築25年／若葉市にある築30年）', 1 === count( $xso ) && false !== mb_strpos( $xso[0]['message'], '地名' ), wp_json_encode( $xso ) );
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

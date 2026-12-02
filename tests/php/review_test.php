@@ -177,6 +177,17 @@ $sa = R::cross_findings( $draft, array( array( 'id' => 905, 'title' => '外壁�
 t( 'cross：見本でない記事との一致は same_as_other（工程の事実なら同じ言葉でよいと伝える）', 1 === count( array_filter( $sa, static fn( $f ) => 'same_as_other' === $f['kind'] && str_contains( $f['message'], 'ID 905' ) && str_contains( $f['message'], '同じ言葉でかまいません' ) ) ), json_encode( $sa, JSON_UNESCAPED_UNICODE ) );
 t( 'cross：お客様の声・説明文は比べない', array() === R::cross_findings( $mk( array( 'お客様からの声' => '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねてくれました。' . $pad, 'ディスクリプション' => '塗り残しやムラが出ないよう細部まで確かめながら塗り重ねた施工事例です。' . $pad2 ) ), $oth ) );
 
+// ---- 書き出しは地名を伏せて比べる（0.9.29） ----
+$ex_p  = array( array( 'id' => 910, 'title' => '見本の記事', 'exemplar' => true, 'reading' => $mk( array( '概要' => "若葉市にある築30年のお住まいです。外壁には色あせが目立っていました。\n\n" . $e1 . $e2 ) ) ) );
+$open  = static fn( array $r, array $o, string $p = '' ): array => array_values( array_filter( R::cross_findings( $r, $o, $p ), static fn( $f ) => 'shared_opening' === $f['kind'] ) );
+$dr_p  = $mk( array( '概要' => "青葉市にある築25年のお住まいです。外壁の各所にヒビ割れが出ていました。\n\n" . $pad3 . $pad2 ) );
+$dr_p2 = $mk( array( '概要' => "石川県野々市市にある築25年のお住まいです。外壁の各所にヒビ割れが出ていました。\n\n" . $pad3 . $pad2 ) );
+$dr_q  = $mk( array( '概要' => "青葉市で、築25年のモルタル外壁にヒビ割れが出ていました。\n\n" . $pad3 . $pad2 ) );
+$op_p  = $open( $dr_p, $ex_p );
+t( 'cross：地名だけが違う書き出し（青葉市にある築25年／若葉市にある築30年）は同じ書き出しとして当たる（0.9.29）', 1 === count( $op_p ) && str_contains( $op_p[0]['message'], '地名' ) && 1 === count( $open( $dr_p2, $ex_p ) ), json_encode( $op_p, JSON_UNESCAPED_UNICODE ) );
+t( 'cross：地名の後が違う書き出しは当たらない（0.9.29）', array() === $open( $dr_q, $ex_p ) );
+t( 'cross：方針に書いてある書き出しは、地名が違っても当たらない（0.9.29）', array() === $open( $dr_p, $ex_p, '- 概要の書き出しの例：若葉市にある築30年のお住まいです。' ) );
+
 // ---- 全体：数・保存の返事の1行 ----
 $all = R::findings( array( array( 'where' => 'A', 'text' => '外壁の塗膜の剥がれの補修から始めました。' ) ) );
 t( 'counts：0 の種類も入れる', 1 === R::counts( $all )['no_chain'] && 0 === R::counts( $all )['same_content'] && count( R::KINDS ) === count( R::counts( $all ) ) );

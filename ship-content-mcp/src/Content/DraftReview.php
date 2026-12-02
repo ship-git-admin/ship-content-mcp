@@ -1088,7 +1088,7 @@ final class DraftReview {
 					'where'   => $f['where'],
 					'kind'    => array() !== $ex ? 'copy_exemplar' : 'same_as_other',
 					'message' => implode( 'と、', $names ) . 'と同じ言い回しです。' . ( array() !== $ex
-						? '見本からは組み立てだけを見て、文はこの家の事実で書いてください（見本の文をなぞらない）。'
+						? '見本からは組み立てだけを見て、文はこの家の事実で書いてください（見本の文をなぞらない。地名・築年数・数字だけを入れ替えた文も、見本の文をなぞったものです）。'
 						: '工程・材料の事実が同じなら同じ言葉でかまいません。評価・説明・一般論の言い回しなら、何本も並ぶと型に見えるので、この家の事実で書き直してください。' ),
 					'excerpt' => '「' . self::cut( self::cross_span( $f['text'], $run ), 50 ) . '」',
 				);
@@ -1114,14 +1114,14 @@ final class DraftReview {
 				return $res;
 			}
 			foreach ( preg_split( "/\n\s*\n/u", $f['text'] ) ?: array() as $para ) {
-				$n = str_replace( "\x01", '', self::cross_norm( $para ) );
+				$n = self::place_mask( str_replace( "\x01", '', self::cross_norm( $para ) ) );
 				if ( mb_strlen( $n ) >= self::OPEN_LEN ) {
 					$res[ mb_substr( $n, 0, self::OPEN_LEN ) ] = trim( $para );
 				}
 			}
 			return $res;
 		};
-		$pol_text = implode( "\x01", array_keys( $policy ) );
+		$pol_text = self::place_mask( implode( "\x01", array_keys( $policy ) ) );
 		$plain    = count( array_filter( $others, static fn( $o ) => empty( $o['exemplar'] ) ) );
 		$need     = max( 1, min( self::OPEN_POSTS, $plain ) );
 		$heads    = array();
@@ -1151,12 +1151,21 @@ final class DraftReview {
 				$out[] = array(
 					'where'   => $f['where'],
 					'kind'    => 'shared_opening',
-					'message' => '段落の書き出しが、ほかの記事 ' . count( $ids ) . ' 本（ID ' . implode( '・', $ids ) . '）の同じ欄と同じです。何本も並ぶと書き出しがそろって見えるので、この記事の事実（症状・場所・お客様の気持ちなど）から書き出してください。',
+					'message' => '段落の書き出しが、ほかの記事 ' . count( $ids ) . ' 本（ID ' . implode( '・', $ids ) . '）の同じ欄と同じ形です（地名・数字は除いて比べています）。地名・築年数を入れ替えただけの事実の文でも、何本も並ぶと書き出しがそろって見えます。この記事で目立った症状・場所・お客様の気持ちなどから書き出してください（地名・築年数は文の中に入れればよい）。',
 					'excerpt' => '「' . self::cut( $para, 30 ) . '」',
 				);
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * 書き出しを比べる形で、地名（漢字のつながりで、最後が府・県・郡・市・区・町・村。「石川県野々市市」も1つ）を ◎ の1字にする（0.9.29）。
+	 * 「青葉市にある築30年のお住まいです」と見本の「若葉市にある築30年のお住まいです」を同じ書き出しと見る（地名だけが違うので先頭の字が合わなかった）。
+	 * 書き出しの比べだけに使う（「都市部」「地区」も伏せるが、書き出しが少し合いやすくなるだけ）。
+	 */
+	private static function place_mask( string $n ): string {
+		return (string) preg_replace( '/[\p{Han}々]+[府県郡市区町村]/u', '◎', $n );
 	}
 
 	/** 比べる形で見つけた言い回しを、元の文の形で返す（# は数字のつながりに戻す）。 */

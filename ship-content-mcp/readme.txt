@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.28
+Stable tag: 0.9.29
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.29 =
+* 段落の書き出しの比べ（shared_opening）で、地名（○○県・○○市・○○町など）を伏せて比べる。「青葉市にある築30年のお住まいです」と見本の「若葉市にある築30年のお住まいです」のように、地名・数字だけが違う書き出しも同じ書き出しとして知らせる。
+* copy_exemplar・shared_opening の知らせに、地名・築年数を入れ替えただけの事実の文も見本をなぞったもの、と書き足した。
 
 = 0.9.28 =
 * review-draft の findings に、ほかの記事と比べる確かめを足した：見本の記事と同じ言い回し（copy_exemplar）、同じ投稿タイプのほかの記事と同じ言い回し（same_as_other）、段落の書き出しがそろう（shared_opening）。見本の記事は投稿タイプ別の制作方針の「見本」の行にある投稿の番号で見分ける。制作方針に書いてある言い回し（結びの定型の文など）と、工程・材料の名前の並びは知らせない。
