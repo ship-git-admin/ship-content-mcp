@@ -172,7 +172,7 @@ final class Policies {
 	}
 
 	/** review-draft の checklist に渡す節の見出しの言葉（0.9.25）。 */
-	public const REVIEW_HEADINGS = array( '通読', '保存の前の確かめ' );
+	public const REVIEW_HEADINGS = array( '役割', '通読', '保存の前の確かめ' );
 
 	/**
 	 * review-draft の checklist：その投稿タイプの方針のうち、見出しに「通読」「保存の前の確かめ」を含む節。

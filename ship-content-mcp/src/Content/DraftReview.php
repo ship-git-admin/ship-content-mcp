@@ -39,11 +39,48 @@ final class DraftReview {
 	/** 「の」の連続：間の字数の上限と回数。 */
 	public const NO_GAP   = 6;
 	public const NO_TIMES = 3;
+	/** 同じ言い回しが散らばる（0.9.26）：6字以上の言い回しが4つ以上の長い欄に、または8字以上の言い回しが3つの長い欄に出る。 */
+	public const SPREAD_MIN    = 6;
+	public const SPREAD_FIELDS = 4;
+	public const SPREAD_MIN3   = 8;
+	/** 使いすぎの言葉：記事全体でこの回数以上（0.9.26）。 */
+	public const OVERUSE_MANY = 4;
 	/** 返す指摘の上限（多すぎると AI が読み切れない。数は counts で全部返す）。 */
 	public const MAX_FINDINGS = 100;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'hedge_many', 'stock_phrase', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'off_role', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain' );
+
+	/**
+	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
+	 * 意味の近い言葉はまとめて数える。
+	 */
+	private const OVERUSE = array(
+		array( 'まとまり（統一感・一体感・まとまり）', '/統一感|一体感|まとまり/u', 4 ),
+		array( 'そろえる', '/そろえ|揃え|そろっ|揃っ|そろう|揃う|そろい|揃い/u', 5 ),
+		array( '守る', '/守[らりるれろっ]/u', 5 ),
+		array( '確かめる・確認', '/確かめ|確認/u', 5 ),
+		array( '把握', '/把握/u', 3 ),
+		array( '安心', '/安心/u', 4 ),
+		array( '長持ち・長く', '/長持ち|長く/u', 4 ),
+		array( '美観・きれい', '/美観|きれい|綺麗/u', 5 ),
+		array( '生まれ変わる・一新・見違える', '/生まれ変わ|一新|見違え/u', 3 ),
+		array( '整える', '/整え|整っ|整い/u', 3 ),
+		array( 'しっかり・丁寧', '/しっかり|丁寧/u', 3 ),
+		array( '〜やすい・〜にくい', '/(?<=[\p{Han}\p{Hiragana}])(?:やす[いくかけ]|にく[いくかけ])/u', 6 ),
+		array( '大きな（大きな不具合・大きな劣化 など）', '/大きな/u', 4 ),
+	);
+
+	/**
+	 * 欄の役割からはみ出しやすい言葉（0.9.26）。施工事例の会社標準の入力欄の名前（施工前・施工中・施工後のテキスト、コンセプト説明文）で見分ける。
+	 * [ 欄の名前の正規表現, 言葉の正規表現, 知らせる文 ]。
+	 */
+	private const ROLE = array(
+		array( '/施工後.*テキスト/u', '/下塗り|中塗り|上塗り|高圧洗浄|養生|ケレン|打ち替え|打ち増し|シーラー|フィラー|プライマー|回塗り|塗り重ね/u', '施工後の欄に工程の話（%s）があります。施工後は、見た目がどう変わったかと工事で良くなったことだけにし、工程は施工中の欄に1回書いてください。' ),
+		array( '/施工前.*テキスト/u', '/高圧洗浄|下塗り|中塗り|上塗り|塗り替える必要|塗り替えが必要|塗り替えま|塗り直|補修し|補修を|打ち替え|ご提案|必要があり/u', '施工前の欄に直し方の話（%s）があります。施工前は、症状ごとに何が起きていて建物にどう響くかだけにし、直し方はご提案・施工中の欄に書いてください。' ),
+		array( '/施工中.*テキスト/u', '/仕上がりました|生まれ変わ|一新|見違え|統一感|一体感|まとまりのある/u', '施工中の欄に仕上がりの話（%s）があります。施工中は工程ごとの作業と目的にし、仕上がりは施工後の欄に書いてください。' ),
+		array( '/施工[前中後].*テキスト|コンセプト説明/u', '/点検|後回し|ご相談|お気軽|早めの|早めに|早い段階/u', 'この欄に点検・相談のすすめ（%s）があります。点検や早めの手入れのすすめ・一般論は、担当スタッフのコメントに1回だけ書いてください。' ),
+	);
 
 	private const HEDGE_RE        = '/(?:可能性|場合|おそれ|恐れ|こと)(?:が|も)あります|かもしれません/u';
 	private const HEDGE_DOUBLE_RE = '/(?:やすく|にくく)(?:なる|なって(?:しまう|いく))(?:可能性|おそれ|恐れ|場合|こと(?:が|も)あ)|かねない(?:可能性|おそれ|恐れ)|可能性が(?:ある|高い)(?:おそれ|恐れ|場合)|(?:おそれ|恐れ)がある(?:場合|可能性)/u';
@@ -206,9 +243,9 @@ final class DraftReview {
 		$restate = self::restate( $reading, $same );
 		// 中で使った印（_ で始まる鍵）は返事に出さない。
 		$same = array_map( static fn( array $f ) => array_diff_key( $f, array_flip( array( '_a', '_sa', '_sb' ) ) ), $same );
-		$out  = array_merge( $same, $restate, self::article_counts( $reading ) );
+		$out  = array_merge( $same, $restate, self::phrase_spread( $reading ), self::word_overuse( $reading ), self::article_counts( $reading ) );
 		foreach ( $reading as $r ) {
-			$out = array_merge( $out, self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
+			$out = array_merge( $out, self::off_role( $r ), self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
 		}
 		return $out;
 	}
@@ -422,6 +459,153 @@ final class DraftReview {
 			$i     += $best;
 		}
 		return $runs;
+	}
+
+	/**
+	 * 同じ言い回しが散らばる（0.9.26）：同じ言い回し（句読点を除く。漢字・カタカナ2字以上とひらがな1字以上を含む）が、
+	 * 6字以上なら4つ以上、8字以上なら3つ以上の長い欄に出る。欄ごとに同じ話（色の取り合わせ・工程の並び・「大きな不具合が出る前に」など）を言い直している目印。
+	 * 出る欄の多いものから、重なる言い回しは1件にまとめる。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function phrase_spread( array $reading ): array {
+		$fields = self::long_fields( $reading );
+		$nf     = count( $fields );
+		$norm   = array();
+		foreach ( $fields as $k => $f ) {
+			$norm[ $k ] = self::norm( (string) preg_replace( '/[。！？\n]+/u', "\x01", $f['text'] ) );
+		}
+		$cand = array();
+		for ( $i = 0; $i < $nf; $i++ ) {
+			for ( $j = $i + 1; $j < $nf; $j++ ) {
+				if ( $fields[ $i ]['where'] === $fields[ $j ]['where'] ) {
+					continue;
+				}
+				foreach ( self::common_runs( self::chars( $norm[ $i ] ), self::chars( $norm[ $j ] ), self::SPREAD_MIN ) as $run ) {
+					foreach ( explode( "\x01", $run ) as $piece ) {
+						if ( mb_strlen( $piece ) >= self::SPREAD_MIN ) {
+							$cand[ $piece ] = true;
+						}
+					}
+				}
+			}
+		}
+		$rows = array();
+		foreach ( array_keys( $cand ) as $c ) {
+			$c = (string) $c;
+			// ひらがなは [ぁ-ゖ] で見る（\p{Hiragana} は長音「ー」にも当たるため）。
+			if ( preg_match_all( '/[\p{Han}\p{Katakana}ー]/u', $c ) < 2 || ! preg_match( '/[ぁ-ゖ]/u', $c ) ) {
+				continue;
+			}
+			$in = array();
+			foreach ( $norm as $k => $t ) {
+				if ( false !== mb_strpos( $t, $c ) && ! isset( $in[ $fields[ $k ]['where'] ] ) ) {
+					$in[ $fields[ $k ]['where'] ] = $k;
+				}
+			}
+			if ( count( $in ) >= self::SPREAD_FIELDS || ( count( $in ) >= self::SPREAD_FIELDS - 1 && mb_strlen( $c ) >= self::SPREAD_MIN3 ) ) {
+				$rows[] = array( $c, array_values( $in ) );
+			}
+		}
+		usort( $rows, static fn( $x, $y ) => array( count( $y[1] ), mb_strlen( $y[0] ) ) <=> array( count( $x[1] ), mb_strlen( $x[0] ) ) );
+		$kept = array();
+		foreach ( $rows as $row ) {
+			foreach ( $kept as $k ) {
+				if ( false !== mb_strpos( $k[0], $row[0] ) || false !== mb_strpos( $row[0], $k[0] ) || array() !== self::common_runs( self::chars( $row[0] ), self::chars( $k[0] ), self::SPREAD_MIN - 1 ) ) {
+					continue 2;
+				}
+			}
+			$kept[] = $row;
+		}
+		$out = array();
+		foreach ( $kept as [ $c, $idx ] ) {
+			sort( $idx );
+			$names = array_map( static fn( $k ) => '『' . $fields[ $k ]['where'] . '』', $idx );
+			$out[] = array(
+				'where'   => '記事全体',
+				'kind'    => 'phrase_spread',
+				'message' => '同じ言い回しが ' . count( $idx ) . ' つの欄（' . implode( '', $names ) . '）に出ます。欄ごとに同じ話を言い直していないか確かめ、欄の役割に合う1つの欄に残して、ほかの欄はその欄にしかない話に書き直してください。',
+				'excerpt' => '「' . self::cut( self::original_span( $fields[ $idx[0] ]['text'], $c ), 40 ) . '」',
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * 使いすぎの言葉（0.9.26）：OVERUSE の言葉が、記事全体（題名・検索結果の説明文・お客様の声を除く）で決まった回数以上。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function word_overuse( array $reading ): array {
+		$out = array();
+		foreach ( self::OVERUSE as [ $what, $re, $limit ] ) {
+			$total = 0;
+			$by    = array();
+			$ex    = array();
+			foreach ( $reading as $r ) {
+				// 題名・検索結果の説明文（要約なので同じ言葉が入る）と、お客様の声（お客様の言葉）は数えない。
+				if ( '題名' === $r['where'] || self::is_summary_field( $r['where'] ) || preg_match( '/(?:^|› )タイトル$|お客様(?:から)?の声/u', $r['where'] ) ) {
+					continue;
+				}
+				foreach ( self::sentences( $r['text'] ) as $s ) {
+					$n = (int) preg_match_all( $re, $s );
+					if ( 0 === $n ) {
+						continue;
+					}
+					$total            += $n;
+					$by[ $r['where'] ] = ( $by[ $r['where'] ] ?? 0 ) + $n;
+					if ( count( $ex ) < 3 ) {
+						$ex[] = '「' . self::cut( $s, 30 ) . '」';
+					}
+				}
+			}
+			if ( $total < $limit ) {
+				continue;
+			}
+			$list = array();
+			foreach ( $by as $w => $n ) {
+				$list[] = '『' . $w . '』' . $n . '回';
+			}
+			$out[] = array(
+				'where'   => '記事全体',
+				'kind'    => 'word_overuse',
+				'message' => '「' . $what . '」が記事全体で ' . $total . ' 回あります（' . implode( '、', $list ) . '）。同じ評価や言葉をくり返さず、一番合う欄で1〜2回にし、ほかは具体的な中身（何が・どう変わったか）で書いてください。',
+				'excerpt' => implode( '／', $ex ),
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * 欄の役割からのはみ出し（0.9.26）：ROLE の欄に、その欄に書かない話の言葉がある。欄ごと・種類ごとに1件。
+	 *
+	 * @param array{where:string,text:string} $r
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function off_role( array $r ): array {
+		$out = array();
+		foreach ( self::ROLE as [ $field_re, $word_re, $msg ] ) {
+			if ( ! preg_match( $field_re, $r['where'] ) || ! preg_match_all( $word_re, $r['text'], $m ) ) {
+				continue;
+			}
+			$words = array_values( array_unique( $m[0] ) );
+			$ex    = '';
+			foreach ( self::sentences( $r['text'] ) as $s ) {
+				if ( preg_match( $word_re, $s ) ) {
+					$ex = self::cut( $s, 60 );
+					break;
+				}
+			}
+			$out[] = array(
+				'where'   => $r['where'],
+				'kind'    => 'off_role',
+				'message' => sprintf( $msg, implode( '・', array_slice( $words, 0, 5 ) ) ),
+				'excerpt' => $ex,
+			);
+		}
+		return $out;
 	}
 
 	/**

@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.25
+Stable tag: 0.9.26
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.26 =
+* review-draft の findings に3つの確かめを足した：同じ言い回しが多くの欄に出る（phrase_spread）、同じ評価の言葉の使いすぎ（word_overuse：統一感・そろえる・守る・確かめる・安心・きれい など）、欄の役割からのはみ出し（off_role：施工後に工程、施工前に直し方、施工中に仕上がり、点検のすすめがスタッフのコメント以外に）。
+* review-draft の checklist に、制作方針の「役割」を見出しに含む節（欄の役割）も入れる。次にすること（meta.next）を、欄ごとに役割と照らしてから書き直す流れにした。
 
 = 0.9.25 =
 * 下書きを頭から通して読むツール review-draft（読むだけ）。記事を画面の順に並べた文（reading）と、機械で見つけた日本語の気になる所（findings：別の欄に同じ内容の文・同じ言い回し、ぼかしや決まり文句の多用、1文ずつの改行、1文に同じ語、長い文、「の」の連続）、制作方針の「通読」「保存の前の確かめ」の節（checklist）を返す。どれも止めずに知らせるだけ。

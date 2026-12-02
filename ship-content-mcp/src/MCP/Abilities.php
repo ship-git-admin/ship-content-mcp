@@ -988,7 +988,7 @@ final class Abilities {
 	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
 
 	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
-	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない）。同じ話は記事の中で1回にし、合わない欄からは外します。直したら update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。';
 
 	/**
 	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。

@@ -113,6 +113,27 @@ t( 'long_sentence：100字までは当たらない', array() === hits( array( 'A
 t( 'no_chain：「の」が短い間に3回で当たる', 1 === count( hits( array( 'A' => '外壁の塗膜の剥がれの補修から始めました。' ), 'no_chain' ) ) );
 t( 'no_chain：読点で区切った並べ挙げ・この/その・ので は当たらない', array() === hits( array( 'A' => '外壁の色、屋根の色、雨樋の色を合わせました。', 'B' => 'その外壁の色は、この家の印象を決めるので大事です。' ), 'no_chain' ) );
 
+// ---- phrase_spread（0.9.26）：同じ言い回しが4つ以上の長い欄に（8字以上なら3つ） ----
+$sp = '外壁はクリーム色と黒に塗り分けました。';
+$fl = str_repeat( 'ア', 90 ) . '。'; // 長い欄にするための、ひらがなのない文（言い回しとしては数えない）
+$f4 = array( '概要' => $fl . $sp, 'ご提案' => $fl . $sp, '施工中' => $fl . $sp, '施工後' => $fl . $sp );
+$hs = hits( $f4, 'phrase_spread' );
+t( 'phrase_spread：4つの欄で当たる（1件にまとめる）', 1 === count( $hs ) && str_contains( $hs[0]['message'], '4 つの欄' ) && str_contains( $hs[0]['excerpt'], 'クリーム色と黒' ), json_encode( $hs, JSON_UNESCAPED_UNICODE ) );
+$f3 = array( '概要' => $fl . '外壁は黒にした。', 'ご提案' => $fl . '外壁は黒にした。', '施工後' => $fl . '外壁は黒にした。' );
+t( 'phrase_spread：短い言い回し（8字未満）が3つの欄では当たらない', array() === hits( $f3, 'phrase_spread' ) );
+t( 'phrase_spread：ひらがなのない言い回し（商品名）は当たらない', array() === hits( array( 'A' => $fl . 'ミホンコートプレミアムシリコン', 'B' => $fl . 'ミホンコートプレミアムシリコン', 'C' => $fl . 'ミホンコートプレミアムシリコン', 'D' => $fl . 'ミホンコートプレミアムシリコン' ), 'phrase_spread' ) );
+
+// ---- word_overuse（0.9.26）：同じ評価の言葉を記事全体でくり返す ----
+$wo = hits( array( '概要' => '外壁に統一感が出ました。', '施工中' => '雨樋も塗って一体感を出しました。', '施工後' => '家全体にまとまりが出て、統一感のある外観です。' ), 'word_overuse' );
+t( 'word_overuse：近い言葉をまとめて数える', 1 === count( $wo ) && str_contains( $wo[0]['message'], '4 回' ), json_encode( $wo, JSON_UNESCAPED_UNICODE ) );
+t( 'word_overuse：お客様の声・題名・説明文は数えない', array() === hits( array( '題名' => '統一感のある家', 'お客様からの声' => '統一感が出て、一体感もあって、まとまりがいいです。', 'ディスクリプション' => '統一感のある外観に。', '施工後' => '統一感が出ました。' ), 'word_overuse' ) );
+
+// ---- off_role（0.9.26）：欄の役割からのはみ出し ----
+$or = hits( array( '施工後セクション › テキスト' => '下塗り・中塗り・上塗りを重ね、外壁が明るくなりました。', '施工中セクション › テキスト' => '下塗りでは、細かなヒビ割れを埋めるように塗りました。' ), 'off_role' );
+t( 'off_role：施工後に工程の話で当たり、施工中の工程は当たらない', 1 === count( $or ) && '施工後セクション › テキスト' === $or[0]['where'] && str_contains( $or[0]['message'], '下塗り・中塗り・上塗り' ), json_encode( $or, JSON_UNESCAPED_UNICODE ) );
+t( 'off_role：施工前の点検のすすめ・直し方で当たる', 2 === count( hits( array( '施工前セクション › テキスト' => 'ヒビ割れが多いので、早めに点検しておくと安心です。そのため高圧洗浄で汚れを落とす必要がありました。' ), 'off_role' ) ) );
+t( 'off_role：スタッフのコメントの点検のすすめは当たらない', array() === hits( array( '担当スタッフ › コメント' => '10年ほどたったら、早めに点検してみてください。' ), 'off_role' ) );
+
 // ---- 全体：数・保存の返事の1行 ----
 $all = R::findings( array( array( 'where' => 'A', 'text' => '外壁の塗膜の剥がれの補修から始めました。' ) ) );
 t( 'counts：0 の種類も入れる', 1 === R::counts( $all )['no_chain'] && 0 === R::counts( $all )['same_content'] && count( R::KINDS ) === count( R::counts( $all ) ) );
@@ -123,6 +144,13 @@ t( 'きれいな文は何も当たらない', array() === R::findings( R::readin
 
 // ---- checklist：制作方針の節 ----
 $policy = "# 守る決まり\n- 決まり A\n# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2\n# このサイトの設定\n- 会社名";
+t( 'checklist：「役割」の節も（0.9.26）', "# 欄の役割
+- 施工後は見た目" === Policies::sections( "# 書き方
+- 目安
+# 欄の役割
+- 施工後は見た目
+# 写真
+- 写真", Policies::REVIEW_HEADINGS ) );
 t( 'checklist：見出しの節を、下の見出しごと取り出す', "# 保存の前の確かめ\n- 項目 1\n## 細かい確かめ\n- 項目 2" === Policies::sections( $policy, Policies::REVIEW_HEADINGS ), json_encode( Policies::sections( $policy, Policies::REVIEW_HEADINGS ), JSON_UNESCAPED_UNICODE ) );
 t( 'checklist：「通読」の節も・2つあれば両方', "## 通読\n- 声に出して読む\n\n# 保存の前の確かめ\n- 項目" === Policies::sections( "# 書き方\n- 目安\n## 通読\n- 声に出して読む\n## 写真\n- 写真\n# 保存の前の確かめ\n- 項目", Policies::REVIEW_HEADINGS ) );
 t( 'checklist：なければ空', '' === Policies::sections( "# 守る決まり\n- 決まり", Policies::REVIEW_HEADINGS ) && '' === Policies::sections( '', Policies::REVIEW_HEADINGS ) );
