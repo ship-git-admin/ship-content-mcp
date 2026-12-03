@@ -123,7 +123,7 @@ final class SettingsPage {
 		self::checkbox_row( 'reject_privileged', '権限の強いユーザーを拒否する', $s['reject_privileged'], '投稿の編集・公開・アップロード・設定変更などの権限を持つユーザーは、MCP で使えません（推奨）。制作担当者には「' . Consts::ROLE_LABEL . '」のユーザーを使ってください。' );
 		self::checkbox_row( 'auth_oauth', 'ブラウザで許可してつなぐ（OAuth）', $s['auth_oauth'], '「接続」タブで発行した招待コードを、制作担当者がブラウザの「接続の許可」の画面に入れて許可します。秘密が AI の会話に入りません（おすすめ）。' );
 		echo '<tr><th scope="row">招待コード・接続の期限</th><td>招待コードは <input type="number" name="oauth_invite_days" min="1" max="90" value="' . esc_attr( (string) $s['oauth_invite_days'] ) . '" class="small-text"> 日以内に1回だけ使える。許可した接続の期限は、初期 <input type="number" name="oauth_grant_days" min="1" max="365" value="' . esc_attr( (string) $s['oauth_grant_days'] ) . '" class="small-text"> 日（招待コードを発行するときに選び直せる。切れたら、新しい招待コードで許可し直す）。</td></tr>';
-		self::checkbox_row( 'oauth_remote_clients', 'Web 版の AI からの接続も許す', $s['oauth_remote_clients'], 'Claude の Web 版・デスクトップのコネクタなど、AI の会社のサーバーからつなぐものです。オフの間は、制作担当者のパソコンの中で動く AI（Claude Code・Codex など）だけがつなげます。オンにすると、人から送られた許可のリンクで招待コードを入れてしまったときに、その人の AI がつながるおそれが増えます。' );
+		self::checkbox_row( 'oauth_remote_clients', 'Web 版の AI からの接続も許す', $s['oauth_remote_clients'], 'Claude の Web 版・デスクトップのコネクタなど、AI の会社のサーバーからつなぐものです（https のサイトだけ。http の確認用 URL には、AI の会社のサーバーからはつなげません）。オフの間は、制作担当者のパソコンの中で動く AI（Claude Code・Codex など）だけがつなげます。オンにすると、人から送られた許可のリンクで招待コードを入れてしまったときに、その人の AI がつながるおそれが増えます。' );
 		self::checkbox_row( 'auth_token', 'トークンで認証する', $s['auth_token'], '「接続」タブで発行したトークンを、Claude Code・Codex などの MCP の設定に入れるだけでつながります（いちばん簡単）。' );
 		self::checkbox_row( 'token_http', 'トークンを HTTP でも受け付ける', $s['token_http'], '公開前の確認用 URL（HTTP）で使うためです。HTTP ではトークンが暗号化されずに流れるので、公開するときはこのプラグインごと外してください（「接続」タブの「公開の前に片付ける」）。' );
 		self::checkbox_row( 'auth_signature', '端末の署名で認証する', $s['auth_signature'], 'パスワードを通信に乗せません。HTTP の動作確認URLや、Basic 認証のあるサイトでも使えます。' );
@@ -371,6 +371,9 @@ final class SettingsPage {
 			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者はブラウザの「接続の許可」の画面に入れます（AI には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
 			echo '<p><strong>接続の期限：</strong>' . ( OAuth::GRANT_UNLIMITED === (int) $result['grant_days'] ? '無期限（一覧で「止める」を押すか、公開の前に片付けるまで使えます）。' : '制作担当者が許可した日から ' . esc_html( OAuth::grant_label( (int) $result['grant_days'] ) ) . '。切れたら、新しい招待コードを発行して送ります。' ) . '</p>';
 			echo '<p class="description" style="margin-top:12px">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI が自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
+			if ( OAuth::is_http_url( (string) $result['url'] ) ) {
+				echo '<p class="description">この入口は http です。Claude Code は https でない窓口でのログインを断るので、文の中の「Claude Code」の手順で、AI がコマンドでブラウザの許可から登録までを行います（制作担当者は、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです）。Codex はふつうの手順でつながります。Claude のアプリのコネクタ（チャット・Web 版）は、http のサイトにはつなげません。</p>';
+			}
 			echo '</div>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';

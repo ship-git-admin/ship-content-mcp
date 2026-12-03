@@ -157,6 +157,15 @@ final class OAuthServer {
 		);
 		register_rest_route(
 			Consts::NS,
+			'/oauth/approve',
+			array(
+				'methods'             => array( 'GET', 'POST' ),
+				'callback'            => array( self::class, 'route_approve' ),
+				'permission_callback' => $open,
+			)
+		);
+		register_rest_route(
+			Consts::NS,
 			'/oauth/token',
 			array(
 				'methods'             => 'POST',
@@ -240,15 +249,7 @@ final class OAuthServer {
 		if ( is_string( $r ) ) {
 			self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS );
 			AuditLog::write( 'oauth', 'denied', 'MCP-002', 'authorize: invite ' . $r . ' (' . $client['client_name'] . ')', self::ctx() );
-			$msg = array(
-				'bad_format'       => '招待コードの形が違います（「XXXX-XXXX-XXXX-XXXX-XXXX」の20文字です）。',
-				'unknown'          => '招待コードが違います。管理者からもらったコードを、そのまま貼ってください。',
-				'used'             => 'この招待コードは使用済みです。管理者に新しい招待コードをもらってください。',
-				'revoked'          => 'この招待コードは止められています。管理者に確かめてください。',
-				'expired'          => 'この招待コードは期限が切れています。管理者に新しい招待コードをもらってください。',
-				'user_not_allowed' => 'この招待コードのユーザーは、いま MCP を使えません。管理者に確かめてください。',
-			)[ $r ] ?? '招待コードを使えませんでした。';
-			return self::page( self::form_html( $client, $p, $target, $msg ), 400 );
+			return self::page( self::form_html( $client, $p, $target, self::invite_message( $r ) ), 400 );
 		}
 		$code = OAuth::new_code(
 			$r['key_id'],
@@ -281,11 +282,85 @@ final class OAuthServer {
 		);
 	}
 
+	/**
+	 * 「接続の許可」の画面（受け取りを AI がコマンドで行う形。http のサイトの Claude Code など。0.9.30）。
+	 * 招待コードの扱いは authorize と同じ。許可しても戻り先はなく、制作担当者が AI に「許可した」と伝える。
+	 */
+	public static function route_approve( \WP_REST_Request $request ): \WP_REST_Response {
+		$get  = static function ( string $k ) use ( $request ): string {
+			$v = $request->get_param( $k );
+			return is_string( $v ) ? mb_substr( trim( $v ), 0, 200 ) : '';
+		};
+		[ $d, $c ] = OAuth::device_params( $get );
+		$name      = '' !== $get( 'n' ) ? $get( 'n' ) : $get( 'amp;n' );
+		$p         = array(
+			'd' => $d,
+			'c' => $c,
+			'n' => $name,
+		);
+		if ( ! self::enabled() ) {
+			return self::page( self::message_html( 'このサイトでは、ブラウザで許可する接続を使っていません', '管理者に確かめてください。' ), 404 );
+		}
+		if ( ! OAuth::valid_device_code( $p['d'] ) || ! OAuth::valid_challenge( $p['c'] ) ) {
+			return self::page( self::message_html( 'この画面の URL が欠けています', 'AI の画面に戻って、1つ目のコマンドからやり直してください（URL は途中で切らずに開きます）。' ), 400 );
+		}
+		if ( OAuth::device_used( $p['d'] ) ) {
+			return self::page( self::message_html( 'この画面は、もう使われました', 'AI の画面に戻ってください。まだつながっていなければ、AI に1つ目のコマンドからやり直すよう頼んでください。' ), 400 );
+		}
+		$client = array(
+			'client_id'   => '',
+			'client_name' => '' === $p['n'] ? 'コマンドでつなぐ AI（Claude Code など）' : mb_substr( $p['n'], 0, 60 ),
+		);
+		if ( 'POST' !== $request->get_method() ) {
+			return self::page( self::form_html( $client, $p, '', '' ) );
+		}
+		if ( 'allow' !== (string) $request->get_param( 'decision' ) ) {
+			OAuth::deny_device( $p['d'] );
+			AuditLog::write( 'oauth', 'denied', '', 'approve: declined by user (' . $client['client_name'] . ')', self::ctx() );
+			return self::page( self::message_html( '許可しませんでした', 'AI の画面に戻って、許可しなかったことを伝えてください。' ) );
+		}
+		if ( ! self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS, false ) ) {
+			return self::page( self::form_html( $client, $p, '', '間違いが続いたので、しばらく受け付けません。15分ほど待ってから、この画面を開き直してください。' ), 429 );
+		}
+		$client['client_id'] = OAuth::device_client( $client['client_name'] );
+		$r                   = OAuth::consume_invite( (string) $request->get_param( 'invite_code' ), $client );
+		if ( is_string( $r ) ) {
+			self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS );
+			AuditLog::write( 'oauth', 'denied', 'MCP-002', 'approve: invite ' . $r . ' (' . $client['client_name'] . ')', self::ctx() );
+			return self::page( self::form_html( $client, $p, '', self::invite_message( $r ) ), 400 );
+		}
+		OAuth::approve_device( $p['d'], $p['c'], $r['key_id'], $client['client_id'] );
+		AuditLog::write(
+			'oauth',
+			'ok',
+			'',
+			'approved (device): ' . $client['client_name'] . ' until ' . ( $r['expires'] > 0 ? gmdate( 'Y-m-d', $r['expires'] ) : 'unlimited' ),
+			self::ctx(
+				array(
+					'key_id'  => $r['key_id'],
+					'user_id' => $r['user_id'],
+				)
+			)
+		);
+		return self::page( self::message_html( '許可しました', 'AI の画面に戻って、「許可した」と伝えてください。AI が鍵を受け取って登録します（10分以内）。この画面は閉じてかまいません。' ) );
+	}
+
 	public static function route_token( \WP_REST_Request $request ): \WP_REST_Response {
 		if ( ! self::enabled() ) {
 			return self::json( self::e( 'invalid_request', 'このサイトでは OAuth を使っていません' ), 400 );
 		}
 		OAuth::cleanup();
+		if ( OAuth::DEVICE_GRANT === (string) $request->get_param( 'grant_type' ) ) {
+			$out = OAuth::exchange_device( (string) $request->get_param( 'device_code' ), (string) $request->get_param( 'code_verifier' ) );
+			if ( isset( $out['error'] ) ) {
+				if ( 'authorization_pending' !== $out['error'] ) {
+					AuditLog::write( 'oauth', 'denied', 'MCP-002', 'token(device): ' . $out['error'] . ' ' . $out['error_description'], self::ctx() );
+				}
+				return self::json( $out, 400 );
+			}
+			AuditLog::write( 'oauth', 'ok', '', 'token issued (device)', self::ctx() );
+			return self::json( $out, 200 );
+		}
 		$client_id = (string) $request->get_param( 'client_id' );
 		if ( '' === $client_id ) {
 			$client_id = self::basic_client_id();
@@ -396,6 +471,17 @@ final class OAuthServer {
 		return '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>' . esc_html( $title . '｜' . $site ) . '</title><style>' . $css . '</style></head><body><main class="card"><p class="site">' . esc_html( $site ) . '</p>' . $body . '</main></body></html>';
 	}
 
+	private static function invite_message( string $why ): string {
+		return array(
+			'bad_format'       => '招待コードの形が違います（「XXXX-XXXX-XXXX-XXXX-XXXX」の20文字です）。',
+			'unknown'          => '招待コードが違います。管理者からもらったコードを、そのまま貼ってください。',
+			'used'             => 'この招待コードは使用済みです。管理者に新しい招待コードをもらってください。',
+			'revoked'          => 'この招待コードは止められています。管理者に確かめてください。',
+			'expired'          => 'この招待コードは期限が切れています。管理者に新しい招待コードをもらってください。',
+			'user_not_allowed' => 'この招待コードのユーザーは、いま MCP を使えません。管理者に確かめてください。',
+		)[ $why ] ?? '招待コードを使えませんでした。';
+	}
+
 	private static function message_html( string $title, string $text ): string {
 		return self::shell( $title, '<h1>' . esc_html( $title ) . '</h1><p>' . esc_html( $text ) . '</p>' );
 	}
@@ -406,7 +492,9 @@ final class OAuthServer {
 	 */
 	private static function form_html( array $client, array $p, string $target, string $error ): string {
 		$scheme = strtolower( (string) strtok( $target, ':' ) );
-		if ( OAuth::is_loopback( $target ) ) {
+		if ( '' === $target ) {
+			$where = 'このパソコンの中で動いている AI（許可したら、AI の画面に戻って「許可した」と伝えます）';
+		} elseif ( OAuth::is_loopback( $target ) ) {
 			$where = 'このパソコンの中で動いている AI';
 		} elseif ( 'https' === $scheme ) {
 			$where = 'インターネット上のサービス（' . (string) wp_parse_url( $target, PHP_URL_HOST ) . '）';
@@ -427,7 +515,7 @@ final class OAuthServer {
 			. '<label for="scm-invite">管理者からもらった招待コード</label>'
 			. '<input type="text" id="scm-invite" name="invite_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" required>'
 			. '<div class="btns"><button type="submit" name="decision" value="allow" class="primary">許可する</button><button type="submit" name="decision" value="deny" formnovalidate>やめる</button></div>'
-			. '</form><p class="small">許可すると、AI の画面に戻ります。招待コードは1回だけ使えます。</p>';
+			. '</form><p class="small">' . ( '' === $target ? '許可したら、AI の画面に戻って「許可した」と伝えてください。' : '許可すると、AI の画面に戻ります。' ) . '招待コードは1回だけ使えます。</p>';
 		return self::shell( 'AI からの接続の許可', $body );
 	}
 

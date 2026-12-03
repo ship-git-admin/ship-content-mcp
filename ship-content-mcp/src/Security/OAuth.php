@@ -426,6 +426,114 @@ final class OAuth {
 		return self::issue_tokens( (string) $row['key_id'], $client_id );
 	}
 
+	// ---- http のサイトで、ブラウザの許可から鍵を受け取る（0.9.30） -----------------------------
+	//
+	// Claude Code などは、https でない窓口には認可コードの引き換え（トークンの受け取り）を送らない。
+	// 許可の画面（招待コード）はそのまま使い、受け取りだけを AI がコマンドで行って、ヘッダーで登録する。
+	// 1. AI が手元で秘密 V と申し込みの番号 D を作り、ブラウザで /oauth/approve?r=D.S256(V) を開く
+	//    （URL に & を入れない。AI が会話に URL を書くとき & を &amp; に変えることがあるため）
+	// 2. 制作担当者が招待コードを入れて許可すると、D に接続が結び付く（10分）
+	// 3. AI が /oauth/token に D と V を送って、トークンを受け取る（V を知らなければ受け取れない。1回だけ）
+
+	public const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+	/** 申し込みの番号の形（手元で作る乱数。英数字・-・_ の 32〜128 字）。 */
+	public static function valid_device_code( string $d ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9_-]{32,128}$/', $d );
+	}
+
+	/** PKCE の S256 の値の形（43 字）。 */
+	public static function valid_challenge( string $c ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/', $c );
+	}
+
+	/**
+	 * 許可の画面の URL の値から、申し込みの番号と S256 の値を取り出す（r=D.C。d・c に分けた形と、& が &amp; になった形も読む）。
+	 *
+	 * @param callable(string):string $get
+	 * @return array{0:string,1:string}
+	 */
+	public static function device_params( callable $get ): array {
+		$r = $get( 'r' );
+		if ( 1 === preg_match( '/^([A-Za-z0-9_-]{32,128})\.([A-Za-z0-9_-]{43})$/', $r, $m ) ) {
+			return array( $m[1], $m[2] );
+		}
+		$d = $get( 'd' );
+		$c = '' !== $get( 'c' ) ? $get( 'c' ) : $get( 'amp;c' );
+		return array( $d, $c );
+	}
+
+	/** この申し込みは、もう許可・取りやめ・受け取りが済んでいるか。 */
+	public static function device_used( string $d ): bool {
+		return null !== self::find_token( $d, 'device' );
+	}
+
+	/** 申し込みの AI を登録する（戻り先なし）。 */
+	public static function device_client( string $name ): string {
+		global $wpdb;
+		$name      = mb_substr( trim( (string) preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $name ) ), 0, 60 );
+		$client_id = 'c' . bin2hex( random_bytes( 12 ) );
+		$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			Installer::table( 'oauth_clients' ),
+			array(
+				'client_id'     => $client_id,
+				'client_name'   => '' === $name ? '（名前なし）' : $name,
+				'redirect_uris' => '[]',
+				'created_at'    => time(),
+				'ip'            => IpRules::remote_addr(),
+				'used_at'       => 0,
+			),
+			array( '%s', '%s', '%s', '%d', '%s', '%d' )
+		);
+		return $client_id;
+	}
+
+	/** 許可した申し込みを記録する（10分のうちに受け取る）。 */
+	public static function approve_device( string $d, string $challenge, string $key_id, string $client_id ): void {
+		self::store( $d, 'device', $key_id, $client_id, time() + self::CODE_TTL, array( 'code_challenge' => $challenge ) );
+	}
+
+	/** 取りやめた申し込みを記録する。 */
+	public static function deny_device( string $d ): void {
+		self::store( $d, 'device', '', '', time() + self::CODE_TTL, array( 'denied' => '1' ) );
+	}
+
+	/**
+	 * 申し込みの番号と秘密で、トークンを受け取る（RFC 8628 の返事の形）。
+	 *
+	 * @return array<string,mixed>|array{error:string,error_description:string}
+	 */
+	public static function exchange_device( string $d, string $verifier ): array {
+		global $wpdb;
+		if ( ! self::valid_device_code( $d ) ) {
+			return self::err( 'invalid_request', 'device_code の形が違います' );
+		}
+		$row = self::find_token( $d, 'device' );
+		if ( null === $row ) {
+			return self::err( 'authorization_pending', 'まだ許可されていません。ブラウザの「接続の許可」の画面で、招待コードを入れて「許可する」を押してください' );
+		}
+		$data = json_decode( (string) $row['data'], true );
+		$data = is_array( $data ) ? $data : array();
+		if ( ! empty( $data['denied'] ) ) {
+			return self::err( 'access_denied', '許可されませんでした（「やめる」が押されました）' );
+		}
+		if ( (int) $row['used_at'] > 0 ) {
+			return self::err( 'invalid_grant', 'この申し込みは、もう受け取り済みです。はじめからやり直してください' );
+		}
+		if ( (int) $row['expires_at'] <= time() ) {
+			return self::err( 'expired_token', '許可してから10分が過ぎました。はじめからやり直してください（招待コードは使用済みなので、新しいものが要ります）' );
+		}
+		if ( ! self::pkce_ok( $verifier, (string) ( $data['code_challenge'] ?? '' ) ) ) {
+			return self::err( 'invalid_grant', 'code_verifier が合いません（1つ目のコマンドで作った値を使ってください）' );
+		}
+		$t    = Installer::table( 'oauth_tokens' );
+		$done = $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET used_at = %d WHERE token_hash = %s AND used_at = 0", time(), (string) $row['token_hash'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		if ( 1 !== (int) $done ) {
+			return self::err( 'invalid_grant', 'この申し込みは、もう受け取り済みです' );
+		}
+		return self::issue_tokens( (string) $row['key_id'], (string) $row['client_id'] );
+	}
+
 	/**
 	 * @return array<string,mixed>|array{error:string,error_description:string}
 	 */
@@ -523,27 +631,68 @@ final class OAuth {
 
 	// ---- 制作担当者に渡す文 ------------------------------------------------------------
 
+	/** 入口が http か（公開前の確認用 URL など）。 */
+	public static function is_http_url( string $url ): bool {
+		return 'http' === strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+	}
+
 	/** AI に貼る文（秘密は入れない。招待コードは制作担当者がブラウザの画面に入れる）。 */
 	public static function pm_prompt( string $name, string $url ): string {
-		return implode(
-			"\n",
-			array_merge(
-				array(
-				'次の MCP サーバーを、あなた（このアプリ）の MCP の設定に登録して、つながるまで案内してください。',
-				'- 名前：' . $name,
-				'- 種類：HTTP（streamable HTTP）',
-				'- URL：' . $url,
-				'- 認証：OAuth（ヘッダーは付けない）。登録したら、ログイン（認証）を始めてください。ブラウザに「接続の許可」の画面が出たら、私が招待コードを入れて許可します。招待コードは私が持っているので、聞かないでください（会話に貼らないため）。',
-				'',
-				'登録のしかたの例：',
-				'- Claude Code：claude mcp add --transport http --scope user ' . $name . ' ' . $url . ' で登録する（claude が PATH にないときは、環境変数 CLAUDE_CODE_EXECPATH のパスを使う）。ログイン（claude mcp login）は対話できる端末が要り、あなた（AI）からは始められないので、私に「Claude Code を開き直して /mcp と打ち、' . $name . ' を選んで認証（Authenticate）を押す。/mcp が使えないときは、ターミナルで claude mcp login ' . $name . ' を実行する」と案内する',
-				'- Codex：codex mcp add ' . $name . ' --url ' . $url . ' で登録する（登録するとログインが始まり、ブラウザが開く。始まらなければ codex mcp login ' . $name . '）',
-				'- ほかのアプリ：そのアプリの「MCP サーバー（リモート・HTTP）を追加」の手順で URL を登録し、認証（OAuth）を始める',
-				'',
-				'つながったら、使える投稿タイプを見せてください（新しい会話にしないと使えないアプリなら、そう教えてください）。',
-				),
-				self::troubleshooting( $url, true )
-			)
+		$http = self::is_http_url( $url );
+		$head = array(
+			'次の MCP サーバーを、あなた（このアプリ）の MCP の設定に登録して、つながるまで案内してください。',
+			'- 名前：' . $name,
+			'- 種類：HTTP（streamable HTTP）',
+			'- URL：' . $url,
+			'- 認証：OAuth（ヘッダーは付けない）。登録したら、ログイン（認証）を始めてください。ブラウザに「接続の許可」の画面が出たら、私が招待コードを入れて許可します。招待コードは私が持っているので、聞かないでください（会話に貼らないため）。' . ( $http ? 'ただし Claude Code は下の「Claude Code」の手順でつなぎます。' : '' ),
+			'',
+			'登録のしかたの例：',
+		);
+		$claude = $http
+			? self::http_claude_steps( $name, $url )
+			: array( '- Claude Code：claude mcp add --transport http --scope user ' . $name . ' ' . $url . ' で登録する（claude が PATH にないときは、環境変数 CLAUDE_CODE_EXECPATH のパスを使う）。ログイン（claude mcp login）は対話できる端末が要り、あなた（AI）からは始められないので、私に「Claude Code を開き直して /mcp と打ち、' . $name . ' を選んで認証（Authenticate）を押す。/mcp が使えないときは、ターミナルで claude mcp login ' . $name . ' を実行する」と案内する' );
+		$rest = array(
+			'- Codex：codex mcp add ' . $name . ' --url ' . $url . ' で登録する（登録するとログインが始まり、ブラウザが開く。始まらなければ codex mcp login ' . $name . '）',
+			'- ほかのアプリ：そのアプリの「MCP サーバー（リモート・HTTP）を追加」の手順で URL を登録し、認証（OAuth）を始める' . ( $http ? '。ログインが「https でない」と断られたら、Claude Code の手順の2つのコマンドの考え方で、ブラウザの許可から鍵の受け取りまでをコマンドで行い、受け取った鍵をそのアプリの MCP の設定のヘッダー（Authorization: Bearer 鍵）に入れる' : '' ),
+			'',
+			'つながったら、使える投稿タイプを見せてください（新しい会話にしないと使えないアプリなら、そう教えてください）。',
+		);
+		return implode( "\n", array_merge( $head, $claude, $rest, self::troubleshooting( $url, true ) ) );
+	}
+
+	/**
+	 * http の入口のときの Claude Code の手順（ブラウザの許可は同じ。鍵の受け取りと登録を AI がコマンドで行う）。
+	 * Claude Code は https でない窓口に鍵の受け取りを送らないので、/mcp の認証では最後まで進めない（0.9.30）。
+	 *
+	 * @return list<string>
+	 */
+	public static function http_claude_steps( string $name, string $url ): array {
+		$q     = static fn( string $s ): string => "'" . str_replace( "'", '', $s ) . "'";
+		$base  = (string) preg_replace( '#/mcp/?$#', '', $url ) . '/oauth';
+		$file  = '"$HOME/.ship-mcp-' . $name . '"';
+		$step1 = 'N=' . $q( $name ) . '; B=' . $q( $base ) . '; F=' . $file . '; umask 077; '
+			. 'V=$(openssl rand -base64 48 | tr \'+/\' \'-_\' | tr -d \'=\n\'); D=$(openssl rand -hex 24); '
+			. 'C=$(printf %s "$V" | openssl dgst -sha256 -binary | openssl base64 -A | tr \'+/\' \'-_\' | tr -d \'=\'); '
+			. 'printf \'%s %s\n\' "$D" "$V" > "$F"; L="$B/approve?r=$D.$C"; echo "$L"; '
+			. '(open "$L" || xdg-open "$L") >/dev/null 2>&1; true';
+		$step2 = 'N=' . $q( $name ) . '; U=' . $q( $url ) . '; B=' . $q( $base ) . '; F=' . $file . '; '
+			. 'CL=$(command -v claude || printf %s "$CLAUDE_CODE_EXECPATH"); if [ -z "$CL" ]; then echo "claude コマンドが見つかりません"; exit 1; fi; read D V < "$F"; '
+			. 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do '
+			. 'R=$(curl -sS -X POST "$B/token" --data-urlencode \'grant_type=' . self::DEVICE_GRANT . '\' --data-urlencode "device_code=$D" --data-urlencode "code_verifier=$V"); '
+			. 'case "$R" in *authorization_pending*) sleep 4 ;; *) break ;; esac; done; '
+			. 'A=$(printf %s "$R" | sed -n \'s/.*"access_token":"\([^"]*\)".*/\1/p\'); '
+			. 'if [ -z "$A" ]; then echo "まだ登録できません：$(printf %s "$R" | sed \'s/"[a-z_]*token":"[^"]*"//g\')"; exit 1; fi; '
+			. '"$CL" mcp remove "$N" -s user >/dev/null 2>&1; '
+			. '"$CL" mcp add --transport http --scope user "$N" "$U" --header "Authorization: Bearer $A" >/dev/null && rm -f "$F" && echo "登録しました：$N"';
+		return array(
+			'- Claude Code：この URL は http なので、/mcp の認証（claude mcp login）は使わないでください。Claude Code は https でない窓口に鍵の受け取りを送らないので、ブラウザで許可しても「Needs authentication」のまま終わります。代わりに、あなた（AI）が次の2つのコマンドを実行して、ブラウザの許可から登録までを行ってください（Mac・Linux の例。Windows では同じことを PowerShell で行う）。',
+			'  - コマンドは書き換えずに実行してください。途中の値（V・access_token）は画面にも会話にも出さないでください（ファイル ~/.ship-mcp-' . $name . ' は2つ目の最後に消えます）。つながったかの確かめは claude mcp list で行い、claude mcp get は使わないでください（鍵がそのまま表示されます）。',
+			'  - 1つ目（ブラウザで「接続の許可」の画面を開く）：',
+			'    ' . $step1,
+			'  - ブラウザが開いたら、私に「ブラウザの画面に招待コードを入れて『許可する』を押してください。押したら教えてください」と伝えてください。開かなければ、出た URL を私に見せて開いてもらってください。',
+			'  - 2つ目（私が「許可した」と言ったら実行。鍵を受け取って、この PC の Claude Code に登録する）：',
+			'    ' . $step2,
+			'  - 「登録しました」と出たら、新しい会話（または Claude Code の開き直し）で使えると私に伝えてください。「まだ登録できません：…authorization_pending」なら、許可してからもう一度2つ目を実行します。「expired_token」「invalid_grant」なら1つ目からやり直します（招待コードは使用済みになっているので、新しいものが要ります）。',
 		);
 	}
 
@@ -569,7 +718,8 @@ final class OAuth {
 			$lines[] = '   - 「AI の登録が見つかりません」「戻り先が登録と違います」：あなた（ログインをやり直す）';
 			$lines[] = '   - ブラウザで ID とパスワードを聞かれて通れない：制作担当者（サイトの確認用の ID とパスワード。分からなければ管理者）';
 			$lines[] = '3. 許可できたのにツールが見えない：制作担当者（新しい会話にする・アプリを開き直す）。それでも Needs authentication のままなら 1. からやり直す。';
-			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。制作担当者にログインのやり直しを案内する（Claude Code は /mcp → 登録した名前 → 認証。Codex は codex mcp login 登録した名前）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
+			$lines[] = '   - 許可は成功したのに Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。上の「Claude Code」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
+			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。制作担当者にログインのやり直しを案内する（Claude Code は /mcp → 登録した名前 → 認証' . ( self::is_http_url( $url ) ? '。URL が http なら、あなたが上の「Claude Code」の2つのコマンドをやり直す' : '' ) . '。Codex は codex mcp login 登録した名前）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
 		} else {
 			$lines[] = '1. あなたがコマンド（curl など）で、上の URL に上のヘッダーを付けて POST し（本文は {"jsonrpc":"2.0","id":1,"method":"ping"}、Content-Type と Accept は application/json）、HTTP の状態と返事を見る。ヘッダーの値は画面に出さない。';
 			$lines[] = '   - 200：サイトの準備はできている（2. へ）';

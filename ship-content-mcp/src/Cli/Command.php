@@ -775,6 +775,28 @@ final class Command {
 		);
 		$this->check( 'T74 段落の書き出しは地名・数字を伏せて比べる（青葉市にある築25年／若葉市にある築30年）', 1 === count( $xso ) && false !== mb_strpos( $xso[0]['message'], '地名' ), wp_json_encode( $xso ) );
 
+		// --- http のサイトで、ブラウザの許可から鍵を受け取る（0.9.30） ---
+		$oa      = \ShipContentMcp\Security\OAuth::class;
+		$p_http  = $oa::pm_prompt( 'ship-example', 'http://example.test/wp-json/ship-content/mcp' );
+		$p_https = $oa::pm_prompt( 'ship-example', 'https://example.test/wp-json/ship-content/mcp' );
+		$dv      = bin2hex( random_bytes( 24 ) );
+		$pending = $oa::exchange_device( $dv, str_repeat( 'a', 43 ) );
+		$oa::deny_device( $dv );
+		$denied  = $oa::exchange_device( $dv, str_repeat( 'a', 43 ) );
+		$ch      = str_repeat( 'B', 43 );
+		$dp_r    = $oa::device_params( static fn( $k ) => array( 'r' => $dv . '.' . $ch )[ $k ] ?? '' );
+		$dp_amp  = $oa::device_params( static fn( $k ) => array( 'd' => $dv, 'amp;c' => $ch )[ $k ] ?? '' );
+		$wpdb_t  = $GLOBALS['wpdb'];
+		$wpdb_t->delete( \ShipContentMcp\Core\Installer::table( 'oauth_tokens' ), array( 'token_hash' => hash( 'sha256', $dv ) ), array( '%s' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$this->check(
+			'T75 http の入口：Claude Code はコマンドで許可の画面を開いて鍵を受け取る（https の文には入らない・URL の r=D.C と &amp; の形・まだ許可なし・取りやめ）',
+			false !== strpos( $p_http, "B='http://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_http, '/approve?r=$D.$C' ) && false !== strpos( $p_http, $oa::DEVICE_GRANT ) && false === strpos( $p_https, '/approve?d=' ) && false !== strpos( $p_https, '/mcp と打ち' )
+				&& $oa::valid_device_code( $dv ) && ! $oa::valid_device_code( 'abc' ) && $oa::valid_challenge( str_repeat( 'A', 43 ) ) && ! $oa::valid_challenge( str_repeat( 'A', 42 ) )
+				&& array( $dv, $ch ) === $dp_r && array( $dv, $ch ) === $dp_amp
+				&& 'authorization_pending' === ( $pending['error'] ?? '' ) && 'access_denied' === ( $denied['error'] ?? '' ) && ! $oa::device_used( $dv ),
+			( $pending['error'] ?? 'ok' ) . ' / ' . ( $denied['error'] ?? 'ok' )
+		);
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

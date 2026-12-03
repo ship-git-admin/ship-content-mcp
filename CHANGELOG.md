@@ -1,5 +1,16 @@
 # 変更の記録
 
+## 0.9.30
+
+- 試験のサイト（入口は http の確認用 URL だけ）で、制作担当者が Claude Code（2.1.328）に「AI に貼る文」を貼り、ブラウザで招待コードを入れて許可しても、Claude Code は「Needs authentication」のままだった。Claude Code は https でない窓口には鍵の受け取り（認可コードの引き換え）を送らない（「Refusing to send credentials to non-https token endpoint」。localhost だけ例外。設定で外す方法はない）。許可そのものは成功していて、引き換えの要求がサイトに届いていなかった。Codex は http のまま最後までつながる。
+- http の入口では、Claude Code の鍵の受け取りを AI がコマンドで行う形にした（許可の画面と招待コードは同じ）。
+  1. AI が手元で秘密 V（64字）と申し込みの番号 D（48字）を作り、V はファイル（~/.ship-mcp-名前、umask 077）にだけ置いて、ブラウザで `/oauth/approve?r=D.S256(V)` を開く（URL に & を入れない。文だけを渡した AI の試験で、AI が制作担当者に見せる URL の & を &amp; に書き換えたため。d・c に分けた形と &amp; の形も読む）。
+  2. 制作担当者が招待コードを入れて「許可する」を押すと、D に接続が結び付く（10分）。戻り先はなく、制作担当者が AI に「許可した」と伝える。「やめる」なら取りやめを記録する。
+  3. AI が `/oauth/token` に `grant_type=urn:ietf:params:oauth:grant-type:device_code`・D・V を送ってアクセストークンを受け取り（V がなければ受け取れない。1回だけ）、`claude mcp add --header "Authorization: Bearer …"` で登録する。値は画面に出さない。まだ許可されていなければ `authorization_pending`、取りやめは `access_denied`、10分過ぎは `expired_token`。
+- 許可の画面（`/oauth/approve`）はサーバーの Basic 認証の中のまま（authorize と同じ）。AI が呼ぶのは今までの `/oauth/token` だけなので、Basic 認証の例外を足す必要はない。サイトは D を許可のときまで知らない（URL と会話に出る D だけでは、V がないので受け取れない）。
+- 「AI に貼る文」は、入口が http のとき Claude Code の手順を2つのコマンド（Mac・Linux の例。Windows は PowerShell で同じことを）にする。https のときは今までどおり `/mcp` の認証。Codex はどちらも今までどおり。つながらないときの見分け方に「許可したのに Needs authentication のまま・Refusing to send credentials to non-https」を足した。
+- 管理画面の発行の結果（入口が http のとき）、基本設定の「Web 版の AI からの接続も許す」（https のサイトだけ）、使い方（制作担当者向け）の AI の表・Claude Code の手順・困ったときの表に、http のときの扱いを書いた。自己テスト T75。
+
 ## 0.9.29
 
 - 0.9.28 で、同じ1行の依頼から3本を順に作ると、見本と同じ言い回しは減ったが、概要の書き出し「青葉市にある築30年のお住まいです」（見本は「若葉市にある築30年のお住まいです」）が3本中2本に残った。copy_exemplar は当たっていたが、AI は「事実の短い文」と判断して残した。段落の書き出しの比べ（先頭6字）は、地名が違うので当たっていなかった。

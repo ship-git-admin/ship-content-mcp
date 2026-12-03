@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.29
+Stable tag: 0.9.30
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.30 =
+* http の入口（公開前の確認用 URL など）でも、Claude Code が招待コードの許可でつながるようにした。Claude Code は https でない窓口に鍵の受け取りを送らないので、AI がコマンドで「接続の許可」の画面を開き、制作担当者が招待コードで許可した後に、AI が鍵を受け取ってヘッダーで登録する（/oauth/approve と、/oauth/token の device_code の受け取り）。
+* 「AI に貼る文」は、入口が http のとき Claude Code の手順を2つのコマンドにする。管理画面・使い方・つながらないときの見分け方に、http のときの Claude Code と Claude のアプリの扱いを書いた。
 
 = 0.9.29 =
 * 段落の書き出しの比べ（shared_opening）で、地名（○○県・○○市・○○町など）を伏せて比べる。「青葉市にある築30年のお住まいです」と見本の「若葉市にある築30年のお住まいです」のように、地名・数字だけが違う書き出しも同じ書き出しとして知らせる。
