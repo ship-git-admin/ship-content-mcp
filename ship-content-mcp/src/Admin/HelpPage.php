@@ -38,7 +38,6 @@ final class HelpPage {
 		'pm_ai_admin_message',
 		'pm_paste_prompt_oauth',
 		'pm_ai_registered_oauth',
-		'pm_mcp_menu',
 		'pm_terminal_codex_oauth',
 		'pm_basic_dialog',
 		'pm_auth_done',
@@ -288,7 +287,7 @@ final class HelpPage {
 		self::table(
 			array( '使う AI', '使えるか' ),
 			array(
-				array( 'Claude Code（デスクトップアプリの「Code」・ターミナル）', '使える（サイトが http のときは、AI がコマンドでつなぐ手順になります）' ),
+				array( 'Claude Code（デスクトップアプリの「Code」・ターミナル）', '使える（AI がコマンドでつなぎます。`/mcp` やターミナルは使いません）' ),
 				array( 'Codex', '使える' ),
 				array( 'Cursor・VS Code など、MCP の OAuth に対応した AI', '同じ手順で使えるはず' ),
 				array( 'Claude デスクトップアプリ（チャット）・Claude の Web 版', '管理者が設定でオンにしたときだけ（https のサイトだけ）' ),
@@ -299,13 +298,11 @@ final class HelpPage {
 		self::h( '3', 'つなぐ①：文を AI に貼る' );
 		self::ol( array( '管理者から届いた「AI に貼る文」を、丸ごとコピーする', '自分の AI を開いて、新しい会話に貼って送る', 'AI が「このコマンドを実行してよいか」と聞いたら「**許可**」を押す。AI が登録して、次にすることを教えてくれます' ) );
 		self::fig( 'pm_paste_prompt_oauth', '届いた文を貼って送る', true );
-		self::fig( 'pm_ai_registered_oauth', 'AI が登録して、次にすることを教える（Claude Code の例）', true );
+		self::fig( 'pm_ai_registered_oauth', 'AI が許可の画面を開き、「許可した」と伝えると登録まで済ませる（Claude Code の例）', true );
 
 		self::h( '4', 'つなぐ②：ブラウザで許可する' );
 		self::h3( 'Claude Code の場合' );
-		self::p( 'AI からはログインを始められないので、自分で始めます。Claude Code を開き直して `/mcp` と入力し、登録したサーバー（届いた文の「名前」。ship- で始まるもの）を選んで「**Authenticate（認証）**」を押します。`/mcp` が使えないときは、ターミナル（Mac は「ターミナル」、Windows は「PowerShell」）で `claude mcp login <届いた文の名前>` を実行します。' );
-		self::p( 'サイトの入口が **http**（公開前の確認用 URL など）のときは、`/mcp` は使いません（Claude Code は https でない窓口でのログインを断るため）。届いた文に従って AI がコマンドを実行し、ブラウザに「接続の許可」の画面を開きます。招待コードを入れて「許可する」を押したら、AI に「**許可した**」と伝えます。AI が登録まで済ませるので、新しい会話にすれば使えます。' );
-		self::fig( 'pm_mcp_menu', '/mcp から認証を始める', true );
+		self::p( '`/mcp` やターミナルは使いません。届いた文に従って AI がコマンドを実行し、ブラウザに「接続の許可」の画面を開きます。下の「ブラウザで許可する」のとおり招待コードを入れて「許可する」を押したら、AI の画面に戻って「**許可した**」と伝えます。AI が登録まで済ませるので、新しい会話にすれば使えます（Claude Code を開き直してもかまいません）。' );
 		self::h3( 'Codex の場合' );
 		self::p( '登録すると、すぐにブラウザが開きます。開かなかったときは、AI に「codex mcp login を実行して」と頼みます。' );
 		self::fig( 'pm_terminal_codex_oauth', 'Codex は登録するとログインが始まる', true );
@@ -315,7 +312,7 @@ final class HelpPage {
 				'公開前のサイトでは、ブラウザが ID とパスワードを聞いてきます。いつもサイトの確認に使っているものを入れます',
 				'「AI からの接続を許可しますか？」の画面で、「つなごうとしている AI」が自分の AI であることを確かめる',
 				'管理者から届いた**招待コード**を貼って、「**許可する**」を押す',
-				'「認証が終わった」という画面になったら、ブラウザのタブを閉じて AI の画面に戻る',
+				'「認証が終わった」「許可しました」という画面になったら、ブラウザのタブを閉じて AI の画面に戻る（Claude Code では、AI に「許可した」と伝える）',
 			)
 		);
 		self::fig( 'pm_basic_dialog', 'サイトの確認用の ID とパスワード（公開前のサイトだけ）', true );
@@ -353,8 +350,8 @@ final class HelpPage {
 				array( 'この招待コードは使用済みです／期限が切れています', '管理者に新しい招待コードをもらう（AI が作る「管理者に送る文」を送る）' ),
 				array( '間違いが続いたので、しばらく受け付けません', '15分ほど待ってから、AI の画面でやり直す' ),
 				array( 'AI の登録が見つかりません／戻り先が登録と違います', 'AI の画面から、もう一度ログイン（認証）を始める' ),
-				array( 'ブラウザが開かない', 'Claude Code は `/mcp` から認証する（サイトが http のときは、AI が出した URL をブラウザで開く）。Codex は AI に「codex mcp login を実行して」と頼む' ),
-				array( 'Claude Code で、ブラウザで許可したのに「Needs authentication」のまま', 'サイトの入口が http です。管理者から新しい「AI に貼る文」をもらって、新しい会話に貼り直す（AI がコマンドでつなぐ手順が入っています）' ),
+				array( 'ブラウザが開かない', 'Claude Code は、AI が出した URL をブラウザで開く。Codex は AI に「codex mcp login を実行して」と頼む' ),
+				array( 'Claude Code で、ブラウザで許可したのに「Needs authentication」のまま', '古い「AI に貼る文」（`/mcp` で認証する手順）でつないでいます。管理者から新しい「AI に貼る文」をもらって、新しい会話に貼り直す（AI がコマンドでつなぐ手順が入っています）' ),
 				array( 'AI が「手順にあるツールが、一覧にない」と言う', 'プラグインが新しくなる前に始めた会話です。AI に作業を下書きに保存してもらい、新しい会話で続ける（ログインし直しは要らない）' ),
 				array( 'MCP のツールが見つからない・使えない', '新しい会話にしてから聞き直す（Codex は起動し直す）。前は使えていたのなら、AI にログインのやり直しを頼む（新しい招待コードが要ることがあります）' ),
 				array( 'AI が WordPress の管理画面やログインを使おうとする', '止めて、「MCP のツールだけで進めて」と伝える。WordPress の ID・パスワードは AI に渡さない（下書きも写真も、MCP のツールだけで扱えます）' ),

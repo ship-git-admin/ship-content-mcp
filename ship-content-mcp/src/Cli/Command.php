@@ -775,7 +775,7 @@ final class Command {
 		);
 		$this->check( 'T74 段落の書き出しは地名・数字を伏せて比べる（青葉市にある築25年／若葉市にある築30年）', 1 === count( $xso ) && false !== mb_strpos( $xso[0]['message'], '地名' ), wp_json_encode( $xso ) );
 
-		// --- http のサイトで、ブラウザの許可から鍵を受け取る（0.9.30） ---
+		// --- ブラウザの許可から、AI がコマンドで鍵を受け取る（0.9.30・0.9.31） ---
 		$oa      = \ShipContentMcp\Security\OAuth::class;
 		$p_http  = $oa::pm_prompt( 'ship-example', 'http://example.test/wp-json/ship-content/mcp' );
 		$p_https = $oa::pm_prompt( 'ship-example', 'https://example.test/wp-json/ship-content/mcp' );
@@ -789,8 +789,10 @@ final class Command {
 		$wpdb_t  = $GLOBALS['wpdb'];
 		$wpdb_t->delete( \ShipContentMcp\Core\Installer::table( 'oauth_tokens' ), array( 'token_hash' => hash( 'sha256', $dv ) ), array( '%s' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$this->check(
-			'T75 http の入口：Claude Code はコマンドで許可の画面を開いて鍵を受け取る（https の文には入らない・URL の r=D.C と &amp; の形・まだ許可なし・取りやめ）',
-			false !== strpos( $p_http, "B='http://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_http, '/approve?r=$D.$C' ) && false !== strpos( $p_http, $oa::DEVICE_GRANT ) && false === strpos( $p_https, '/approve?d=' ) && false !== strpos( $p_https, '/mcp と打ち' )
+			'T75 Claude Code はコマンドで許可の画面を開いて鍵を受け取る（http も https も。/mcp の認証は案内しない・URL の r=D.C と &amp; の形・まだ許可なし・取りやめ）',
+			false !== strpos( $p_http, "B='http://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_http, '/approve?r=$D.$C' ) && false !== strpos( $p_http, $oa::DEVICE_GRANT ) && false !== strpos( $p_http, 'この URL は http なので' )
+				&& false !== strpos( $p_https, "B='https://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_https, '/approve?r=$D.$C' ) && false !== strpos( $p_https, $oa::DEVICE_GRANT ) && false === strpos( $p_https, 'この URL は http なので' )
+				&& false === strpos( $p_http . $p_https, '/mcp と打ち' ) && false === strpos( $p_http . $p_https, '/mcp → 登録した名前' ) && false !== strpos( $p_https, 'codex mcp login ship-example' )
 				&& $oa::valid_device_code( $dv ) && ! $oa::valid_device_code( 'abc' ) && $oa::valid_challenge( str_repeat( 'A', 43 ) ) && ! $oa::valid_challenge( str_repeat( 'A', 42 ) )
 				&& array( $dv, $ch ) === $dp_r && array( $dv, $ch ) === $dp_amp
 				&& 'authorization_pending' === ( $pending['error'] ?? '' ) && 'access_denied' === ( $denied['error'] ?? '' ) && ! $oa::device_used( $dv ),

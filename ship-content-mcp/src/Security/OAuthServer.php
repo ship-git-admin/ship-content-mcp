@@ -283,7 +283,7 @@ final class OAuthServer {
 	}
 
 	/**
-	 * 「接続の許可」の画面（受け取りを AI がコマンドで行う形。http のサイトの Claude Code など。0.9.30）。
+	 * 「接続の許可」の画面（受け取りを AI がコマンドで行う形。Claude Code など。0.9.30、https のサイトの Claude Code も 0.9.31）。
 	 * 招待コードの扱いは authorize と同じ。許可しても戻り先はなく、制作担当者が AI に「許可した」と伝える。
 	 */
 	public static function route_approve( \WP_REST_Request $request ): \WP_REST_Response {

@@ -426,9 +426,10 @@ final class OAuth {
 		return self::issue_tokens( (string) $row['key_id'], $client_id );
 	}
 
-	// ---- http のサイトで、ブラウザの許可から鍵を受け取る（0.9.30） -----------------------------
+	// ---- ブラウザの許可から、AI がコマンドで鍵を受け取る（0.9.30。https のサイトの Claude Code も 0.9.31） ----
 	//
 	// Claude Code などは、https でない窓口には認可コードの引き換え（トークンの受け取り）を送らない。
+	// https でも Claude Code の /mcp の認証は AI から始められず、制作担当者に /mcp・ターミナルを使わせるので、同じ形にした（0.9.31）。
 	// 許可の画面（招待コード）はそのまま使い、受け取りだけを AI がコマンドで行って、ヘッダーで登録する。
 	// 1. AI が手元で秘密 V と申し込みの番号 D を作り、ブラウザで /oauth/approve?r=D.S256(V) を開く
 	//    （URL に & を入れない。AI が会話に URL を書くとき & を &amp; に変えることがあるため）
@@ -644,13 +645,11 @@ final class OAuth {
 			'- 名前：' . $name,
 			'- 種類：HTTP（streamable HTTP）',
 			'- URL：' . $url,
-			'- 認証：OAuth（ヘッダーは付けない）。登録したら、ログイン（認証）を始めてください。ブラウザに「接続の許可」の画面が出たら、私が招待コードを入れて許可します。招待コードは私が持っているので、聞かないでください（会話に貼らないため）。' . ( $http ? 'ただし Claude Code は下の「Claude Code」の手順でつなぎます。' : '' ),
+			'- 認証：OAuth（ヘッダーは付けない）。登録したら、ログイン（認証）を始めてください。ブラウザに「接続の許可」の画面が出たら、私が招待コードを入れて許可します。招待コードは私が持っているので、聞かないでください（会話に貼らないため）。ただし Claude Code は、下の「Claude Code」の手順でつなぎます（ログインの代わりに、あなた（AI）がコマンドで鍵を受け取って登録する）。',
 			'',
 			'登録のしかたの例：',
 		);
-		$claude = $http
-			? self::http_claude_steps( $name, $url )
-			: array( '- Claude Code：claude mcp add --transport http --scope user ' . $name . ' ' . $url . ' で登録する（claude が PATH にないときは、環境変数 CLAUDE_CODE_EXECPATH のパスを使う）。ログイン（claude mcp login）は対話できる端末が要り、あなた（AI）からは始められないので、私に「Claude Code を開き直して /mcp と打ち、' . $name . ' を選んで認証（Authenticate）を押す。/mcp が使えないときは、ターミナルで claude mcp login ' . $name . ' を実行する」と案内する' );
+		$claude = self::claude_code_steps( $name, $url );
 		$rest = array(
 			'- Codex：codex mcp add ' . $name . ' --url ' . $url . ' で登録する（登録するとログインが始まり、ブラウザが開く。始まらなければ codex mcp login ' . $name . '）',
 			'- ほかのアプリ：そのアプリの「MCP サーバー（リモート・HTTP）を追加」の手順で URL を登録し、認証（OAuth）を始める' . ( $http ? '。ログインが「https でない」と断られたら、Claude Code の手順の2つのコマンドの考え方で、ブラウザの許可から鍵の受け取りまでをコマンドで行い、受け取った鍵をそのアプリの MCP の設定のヘッダー（Authorization: Bearer 鍵）に入れる' : '' ),
@@ -661,12 +660,16 @@ final class OAuth {
 	}
 
 	/**
-	 * http の入口のときの Claude Code の手順（ブラウザの許可は同じ。鍵の受け取りと登録を AI がコマンドで行う）。
-	 * Claude Code は https でない窓口に鍵の受け取りを送らないので、/mcp の認証では最後まで進めない（0.9.30）。
+	 * Claude Code の手順（ブラウザの許可は同じ。鍵の受け取りと登録を AI がコマンドで行う）。
+	 * http の入口では、Claude Code は https でない窓口に鍵の受け取りを送らないので、/mcp の認証では最後まで進めない（0.9.30）。
+	 * https の入口でも同じ手順にする（0.9.31）：/mcp の認証は AI から始められず、制作担当者に /mcp・ターミナルを使わせることになるため。
 	 *
 	 * @return list<string>
 	 */
-	public static function http_claude_steps( string $name, string $url ): array {
+	public static function claude_code_steps( string $name, string $url ): array {
+		$why   = self::is_http_url( $url )
+			? 'この URL は http なので、Claude Code は鍵の受け取りを送らず、ブラウザで許可しても「Needs authentication」のまま終わります'
+			: '/mcp の認証は、あなた（AI）からは始められず、私が Claude Code の画面やターミナルで操作することになるため';
 		$q     = static fn( string $s ): string => "'" . str_replace( "'", '', $s ) . "'";
 		$base  = (string) preg_replace( '#/mcp/?$#', '', $url ) . '/oauth';
 		$file  = '"$HOME/.ship-mcp-' . $name . '"';
@@ -685,7 +688,7 @@ final class OAuth {
 			. '"$CL" mcp remove "$N" -s user >/dev/null 2>&1; '
 			. '"$CL" mcp add --transport http --scope user "$N" "$U" --header "Authorization: Bearer $A" >/dev/null && rm -f "$F" && echo "登録しました：$N"';
 		return array(
-			'- Claude Code：この URL は http なので、/mcp の認証（claude mcp login）は使わないでください。Claude Code は https でない窓口に鍵の受け取りを送らないので、ブラウザで許可しても「Needs authentication」のまま終わります。代わりに、あなた（AI）が次の2つのコマンドを実行して、ブラウザの許可から登録までを行ってください（Mac・Linux の例。Windows では同じことを PowerShell で行う）。',
+			'- Claude Code：/mcp の認証（claude mcp login）は使わないでください（' . $why . '）。代わりに、あなた（AI）が次の2つのコマンドを実行して、ブラウザの許可から登録までを行ってください（Mac・Linux の例。Windows では同じことを PowerShell で行う）。',
 			'  - コマンドは書き換えずに実行してください。途中の値（V・access_token）は画面にも会話にも出さないでください（ファイル ~/.ship-mcp-' . $name . ' は2つ目の最後に消えます）。つながったかの確かめは claude mcp list で行い、claude mcp get は使わないでください（鍵がそのまま表示されます）。',
 			'  - 1つ目（ブラウザで「接続の許可」の画面を開く）：',
 			'    ' . $step1,
@@ -718,8 +721,8 @@ final class OAuth {
 			$lines[] = '   - 「AI の登録が見つかりません」「戻り先が登録と違います」：あなた（ログインをやり直す）';
 			$lines[] = '   - ブラウザで ID とパスワードを聞かれて通れない：制作担当者（サイトの確認用の ID とパスワード。分からなければ管理者）';
 			$lines[] = '3. 許可できたのにツールが見えない：制作担当者（新しい会話にする・アプリを開き直す）。それでも Needs authentication のままなら 1. からやり直す。';
-			$lines[] = '   - 許可は成功したのに Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。上の「Claude Code」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
-			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。制作担当者にログインのやり直しを案内する（Claude Code は /mcp → 登録した名前 → 認証' . ( self::is_http_url( $url ) ? '。URL が http なら、あなたが上の「Claude Code」の2つのコマンドをやり直す' : '' ) . '。Codex は codex mcp login 登録した名前）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
+			$lines[] = '   - Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：/mcp の認証（OAuth のログイン）でつなごうとしている。' . ( self::is_http_url( $url ) ? 'URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。' : '' ) . '上の「Claude Code」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
+			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。つなぎ直す（Claude Code は、あなたが上の「Claude Code」の2つのコマンドをやり直す。Codex は、制作担当者に codex mcp login 登録した名前 でログインのやり直しを案内する）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
 		} else {
 			$lines[] = '1. あなたがコマンド（curl など）で、上の URL に上のヘッダーを付けて POST し（本文は {"jsonrpc":"2.0","id":1,"method":"ping"}、Content-Type と Accept は application/json）、HTTP の状態と返事を見る。ヘッダーの値は画面に出さない。';
 			$lines[] = '   - 200：サイトの準備はできている（2. へ）';

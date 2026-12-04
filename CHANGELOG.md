@@ -1,5 +1,13 @@
 # 変更の記録
 
+## 0.9.31
+
+- https の入口でも、Claude Code は `/mcp` の認証（OAuth のログイン）ではなく、0.9.30 の2つのコマンドでつなぐ。`/mcp` の認証は AI から始められず、制作担当者が Claude Code を開き直して `/mcp` を打つか、ターミナルで `claude mcp login` を実行する必要があった（制作担当者にターミナルを使わせない、という方針に合わない）。2つのコマンドなら、制作担当者は許可の画面で招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけで、http と https で手順が同じになる。
+- 「AI に貼る文」の Claude Code の手順を、http と https で同じ2つのコマンドにした（理由の1文だけが変わる）。認証の行に「Claude Code は下の手順でつなぐ」を、https でも入れる。Codex・ほかのアプリは今までどおり（ほかのアプリの「https でない」ときのコマンドの考え方は http のときだけ）。
+- つながらないときの見分け方：「Needs authentication のまま・Refusing to send credentials」は「/mcp の認証でつなごうとしている」として2つのコマンドに案内する（http の理由は http のときだけ）。接続が切れたとき、Claude Code は AI が2つのコマンドをやり直す（https でも）。
+- 管理画面の発行の結果に、Claude Code は AI がコマンドでつなぐことを、http か https かによらず書く（http のときは、Claude のアプリのコネクタにはつなげないことも）。使い方（制作担当者向け）・手順書・README の Claude Code の手順も同じにした。使い方の写真「/mcp から認証を始める」（pm_mcp_menu）を外し、Claude Code の画面のイメージ（pm_ai_registered_oauth）を新しい手順にした。自己テスト T75 は https の文にも2つのコマンドが入り、`/mcp と打ち` が入らないことを確かめる。
+- https の Claude Code では、OAuth のログインなら Claude Code がアクセストークンを延長できたが、ヘッダーの鍵は延長されない。アクセストークンはもともと接続の期限まで使える（0.9.4）ので、接続の期限までは使える。期限が切れたら、http と同じく新しい招待コードで2つのコマンドをやり直す。
+
 ## 0.9.30
 
 - 試験のサイト（入口は http の確認用 URL だけ）で、制作担当者が Claude Code（2.1.328）に「AI に貼る文」を貼り、ブラウザで招待コードを入れて許可しても、Claude Code は「Needs authentication」のままだった。Claude Code は https でない窓口には鍵の受け取り（認可コードの引き換え）を送らない（「Refusing to send credentials to non-https token endpoint」。localhost だけ例外。設定で外す方法はない）。許可そのものは成功していて、引き換えの要求がサイトに届いていなかった。Codex は http のまま最後までつながる。
