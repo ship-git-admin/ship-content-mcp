@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.31
+Stable tag: 0.9.32
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,9 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.32 =
+* コマンドを実行できる AI（Claude Code・Codex など）が、つなぐところから、その会話のまま記事を作れるところまでを自分で進める（手元の呼び出し ~/.ship-mcp/名前.sh）。
 
 = 0.9.31 =
 * https の入口でも、Claude Code は /mcp の認証ではなく、0.9.30 の2つのコマンドでつなぐ（制作担当者は /mcp・ターミナルを使わず、許可の画面で招待コードを入れて AI に「許可した」と伝えるだけ）。Codex・ほかのアプリは今までどおり。

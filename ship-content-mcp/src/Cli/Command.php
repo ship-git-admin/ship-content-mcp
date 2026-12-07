@@ -775,7 +775,7 @@ final class Command {
 		);
 		$this->check( 'T74 段落の書き出しは地名・数字を伏せて比べる（青葉市にある築25年／若葉市にある築30年）', 1 === count( $xso ) && false !== mb_strpos( $xso[0]['message'], '地名' ), wp_json_encode( $xso ) );
 
-		// --- ブラウザの許可から、AI がコマンドで鍵を受け取る（0.9.30・0.9.31） ---
+		// --- ブラウザの許可から、AI がコマンドで鍵を受け取り、その会話のまま使う（0.9.30〜0.9.32） ---
 		$oa      = \ShipContentMcp\Security\OAuth::class;
 		$p_http  = $oa::pm_prompt( 'ship-example', 'http://example.test/wp-json/ship-content/mcp' );
 		$p_https = $oa::pm_prompt( 'ship-example', 'https://example.test/wp-json/ship-content/mcp' );
@@ -788,11 +788,15 @@ final class Command {
 		$dp_amp  = $oa::device_params( static fn( $k ) => array( 'd' => $dv, 'amp;c' => $ch )[ $k ] ?? '' );
 		$wpdb_t  = $GLOBALS['wpdb'];
 		$wpdb_t->delete( \ShipContentMcp\Core\Installer::table( 'oauth_tokens' ), array( 'token_hash' => hash( 'sha256', $dv ) ), array( '%s' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$helper  = $oa::helper_script( 'ship-example', 'https://example.test/wp-json/ship-content/mcp' );
 		$this->check(
-			'T75 Claude Code はコマンドで許可の画面を開いて鍵を受け取る（http も https も。/mcp の認証は案内しない・URL の r=D.C と &amp; の形・まだ許可なし・取りやめ）',
+			'T75 コマンドを実行できる AI は、手元の呼び出しを作って許可の画面を開き、鍵を受け取って登録し、その会話のまま使う（http も https も。/mcp の認証・codex mcp add を案内しない・URL の r=D.C と &amp; の形・まだ許可なし・取りやめ）',
 			false !== strpos( $p_http, "B='http://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_http, '/approve?r=$D.$C' ) && false !== strpos( $p_http, $oa::DEVICE_GRANT ) && false !== strpos( $p_http, 'この URL は http なので' )
 				&& false !== strpos( $p_https, "B='https://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_https, '/approve?r=$D.$C' ) && false !== strpos( $p_https, $oa::DEVICE_GRANT ) && false === strpos( $p_https, 'この URL は http なので' )
-				&& false === strpos( $p_http . $p_https, '/mcp と打ち' ) && false === strpos( $p_http . $p_https, '/mcp → 登録した名前' ) && false !== strpos( $p_https, 'codex mcp login ship-example' )
+				&& false === strpos( $p_http . $p_https, '/mcp と打ち' ) && false === strpos( $p_http . $p_https, '/mcp → 登録した名前' ) && false === strpos( $p_https, 'codex mcp add ship-example' ) && false === strpos( $p_https, 'codex mcp login ship-example' )
+				&& false !== strpos( $p_https, "<<'SHIP_MCP_END'" ) && false !== strpos( $p_https, "\nSHIP_MCP_END\n" ) && false !== strpos( $p_https, 'sh "$HOME/.ship-mcp/ship-example.sh" connect claude' ) && false !== strpos( $p_https, 'この会話でツールを使うとき' )
+				&& false !== strpos( $helper, 'mcp add --transport http --scope user' ) && false !== strpos( $helper, 'http_headers = { "Authorization" = "Bearer %s" }' ) && false !== strpos( $helper, 'Mcp-Session-Id' ) && false !== strpos( $helper, '"method":"tools/list"' ) && false !== strpos( $helper, 'Q="$O/.request.$$"' ) && false !== strpos( $helper, 'rm -f "${P:?}"' ) && false === strpos( $helper, 'SHIP_MCP_END' )
+				&& 'ship-examplerm' === $oa::safe_name( "ship-example'; rm" ) && false !== strpos( $oa::helper_script( "a'b", "https://x.test/wp-json/ship-content/mcp'\"" ), "N='ab'; U='https://x.test/wp-json/ship-content/mcp'; B='https://x.test/wp-json/ship-content/oauth'" )
 				&& $oa::valid_device_code( $dv ) && ! $oa::valid_device_code( 'abc' ) && $oa::valid_challenge( str_repeat( 'A', 43 ) ) && ! $oa::valid_challenge( str_repeat( 'A', 42 ) )
 				&& array( $dv, $ch ) === $dp_r && array( $dv, $ch ) === $dp_amp
 				&& 'authorization_pending' === ( $pending['error'] ?? '' ) && 'access_denied' === ( $denied['error'] ?? '' ) && ! $oa::device_used( $dv ),

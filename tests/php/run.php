@@ -144,7 +144,7 @@ $check(
 	&& ! OAuth::redirect_matches( 'http://localhost:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && OAuth::redirect_matches( 'cursor://a/cb', array( 'cursor://a/cb' ) ) && ! OAuth::redirect_matches( 'cursor://a/cb2', array( 'cursor://a/cb' ) )
 );
 $pr = OAuth::pm_prompt( 'ship-example', 'https://x.invalid/wp-json/ship-content/mcp' );
-$check( 'OAuth：AI に貼る文（名前・URL・OAuth・登録のしかた。秘密は入らない）', str_contains( $pr, '名前：ship-example' ) && str_contains( $pr, 'URL：https://x.invalid/wp-json/ship-content/mcp' ) && str_contains( $pr, 'OAuth' ) && str_contains( $pr, "B='https://x.invalid/wp-json/ship-content/oauth'" ) && str_contains( $pr, '/approve?r=$D.$C' ) && ! str_contains( $pr, '/mcp と打ち' ) && str_contains( $pr, 'codex mcp login ship-example' ) && ! str_contains( $pr, 'smcp' ) && ! preg_match( '/Bearer [A-Za-z0-9_-]{16}/', $pr ) && str_contains( $pr, 'Authorization: Bearer $A' ) );
+$check( 'OAuth：AI に貼る文（名前・URL・OAuth・登録のしかた。秘密は入らない）', str_contains( $pr, '名前：ship-example' ) && str_contains( $pr, '入口（MCP サーバー・streamable HTTP）：https://x.invalid/wp-json/ship-content/mcp' ) && str_contains( $pr, 'OAuth' ) && str_contains( $pr, "B='https://x.invalid/wp-json/ship-content/oauth'" ) && str_contains( $pr, '/approve?r=$D.$C' ) && ! str_contains( $pr, '/mcp と打ち' ) && ! str_contains( $pr, 'codex mcp add ship-example' ) && str_contains( $pr, 'connect claude' ) && str_contains( $pr, '.ship-mcp/ship-example-out/' ) && str_contains( $pr, 'ship-example.sh" tools で一覧' ) && ! str_contains( $pr, 'smcp' ) && ! preg_match( '/Bearer [A-Za-z0-9_-]{16}/', $pr ) && str_contains( $pr, 'Authorization: Bearer $A' ) );
 
 // つながらないときの案内・誰が直すか。
 $check(

@@ -371,7 +371,7 @@ final class SettingsPage {
 			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者はブラウザの「接続の許可」の画面に入れます（AI には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
 			echo '<p><strong>接続の期限：</strong>' . ( OAuth::GRANT_UNLIMITED === (int) $result['grant_days'] ? '無期限（一覧で「止める」を押すか、公開の前に片付けるまで使えます）。' : '制作担当者が許可した日から ' . esc_html( OAuth::grant_label( (int) $result['grant_days'] ) ) . '。切れたら、新しい招待コードを発行して送ります。' ) . '</p>';
 			echo '<p class="description" style="margin-top:12px">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI が自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
-			echo '<p class="description">Claude Code は、文の中の「Claude Code」の手順で、AI がコマンドでブラウザの許可から登録までを行います（制作担当者は、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです。/mcp やターミナルは使いません）。Codex はふつうの手順でつながります。' . ( OAuth::is_http_url( (string) $result['url'] ) ? 'この入口は http なので、Claude のアプリのコネクタ（チャット・Web 版）にはつなげません。' : '' ) . '</p>';
+			echo '<p class="description">Claude Code・Codex など、コマンドを実行できる AI は、文の手順で、ブラウザの許可の画面を開くところから、鍵の受け取り・登録・つながったかの確かめまでを自分で行い、その会話のまま記事を作れます（制作担当者は、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです。/mcp・ターミナル・新しい会話は要りません）。' . ( OAuth::is_http_url( (string) $result['url'] ) ? 'この入口は http なので、Claude のアプリのコネクタ（チャット・Web 版）にはつなげません。' : '' ) . '</p>';
 			echo '</div>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';

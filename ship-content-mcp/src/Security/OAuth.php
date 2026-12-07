@@ -637,75 +637,215 @@ final class OAuth {
 		return 'http' === strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
 	}
 
-	/** AI に貼る文（秘密は入れない。招待コードは制作担当者がブラウザの画面に入れる）。 */
+	/**
+	 * AI に貼る文（秘密は入れない。招待コードは制作担当者がブラウザの画面に入れる）。
+	 *
+	 * 0.9.32：制作担当者は IT に詳しくない前提で、AI がコマンドでつなぐところから、その会話のまま記事を作れるところまでを自分で進める。
+	 * 会話の途中で登録した MCP サーバーのツールは、その会話には出ないアプリが多い（Claude Code 2.1.328 で確かめた）ので、
+	 * 手元の呼び出し（~/.ship-mcp/名前.sh）で同じツールを呼べるようにし、次の会話からはアプリに登録したツールを使う。
+	 */
 	public static function pm_prompt( string $name, string $url ): string {
+		$name = self::safe_name( $name );
+		$url  = self::safe_url( $url );
 		$http = self::is_http_url( $url );
+		$sh   = '"$HOME/.ship-mcp/' . $name . '.sh"';
 		$head = array(
-			'次の MCP サーバーを、あなた（このアプリ）の MCP の設定に登録して、つながるまで案内してください。',
+			'あなた（AI）が、次の WordPress のサイトにつないで、この会話のまま記事の下書きを作れる状態にしてください。私（制作担当者）は、パソコンやシステムに詳しくありません。あなたがコマンドでできることは、私に頼まずに最後まで進めてください。',
 			'- 名前：' . $name,
-			'- 種類：HTTP（streamable HTTP）',
-			'- URL：' . $url,
-			'- 認証：OAuth（ヘッダーは付けない）。登録したら、ログイン（認証）を始めてください。ブラウザに「接続の許可」の画面が出たら、私が招待コードを入れて許可します。招待コードは私が持っているので、聞かないでください（会話に貼らないため）。ただし Claude Code は、下の「Claude Code」の手順でつなぎます（ログインの代わりに、あなた（AI）がコマンドで鍵を受け取って登録する）。',
+			'- 入口（MCP サーバー・streamable HTTP）：' . $url,
 			'',
-			'登録のしかたの例：',
-		);
-		$claude = self::claude_code_steps( $name, $url );
-		$rest = array(
-			'- Codex：codex mcp add ' . $name . ' --url ' . $url . ' で登録する（登録するとログインが始まり、ブラウザが開く。始まらなければ codex mcp login ' . $name . '）',
-			'- ほかのアプリ：そのアプリの「MCP サーバー（リモート・HTTP）を追加」の手順で URL を登録し、認証（OAuth）を始める' . ( $http ? '。ログインが「https でない」と断られたら、Claude Code の手順の2つのコマンドの考え方で、ブラウザの許可から鍵の受け取りまでをコマンドで行い、受け取った鍵をそのアプリの MCP の設定のヘッダー（Authorization: Bearer 鍵）に入れる' : '' ),
+			'私に頼んでよいのは、次の3つだけです。',
+			'1. ブラウザに出る「接続の許可」の画面で、招待コードを入れて「許可する」を押す（サイトの ID とパスワードを聞かれたら、それも入れる）。招待コードは私が持っています。会話には貼らないので、聞かないでください。',
+			'2. このアプリが「このコマンドを実行してよいか」と聞いてきたら、許可を押す。',
+			'3. 押し終わったら、あなたに「許可した」と伝える。',
+			'ターミナル・設定ファイル・/mcp の操作・アプリの開き直し・新しい会話にすることは、私に頼まないでください。',
 			'',
-			'つながったら、使える投稿タイプを見せてください（新しい会話にしないと使えないアプリなら、そう教えてください）。',
 		);
-		return implode( "\n", array_merge( $head, $claude, $rest, self::troubleshooting( $url, true ) ) );
+		$steps = self::agent_steps( $name, $url );
+		$use   = array(
+			'',
+			'■ この会話でツールを使うとき',
+			'- このサイトのツール（ship-content-…）が見えていれば、それを使ってください。',
+			'- 見えなければ（つないだばかりの会話では、たいてい見えません）、同じツールを次のコマンドで呼んでください。私に新しい会話やアプリの開き直しを頼む必要はありません。',
+			'    sh ' . $sh . ' ツール名 引数のJSONのファイル',
+			'  - ツール名は list-post-types・get-acf-schema・get-post・validate-draft・create-draft・update-draft・review-draft・get-upload-url など（頭の ship-content- は付けなくてよい）。引数は JSON をファイルに書いて、そのパスを渡します（引数がなければ省く）。',
+			'  - 引数の名前と形は、最初に sh ' . $sh . ' tools で一覧を見てください（ツールごとの引数の名前・必須か。くわしい形は ~/.ship-mcp/' . $name . '-out/tools.json）。名前を推測して呼ばないでください。',
+			'  - 返事は画面に出ます。長いときは ~/.ship-mcp/' . $name . '-out/ツール名.json に保存されるので、少しずつ読んでください。',
+			'  - 写真は、get-upload-url の返事にある curl をそのまま実行します（import-image-url・prepare-upload なども同じコマンドで呼べます）。',
+			'- 次の会話からは、2つ目で登録したツールがそのまま使えます（見えなければ、同じコマンドで呼ぶ）。',
+			'',
+			'■ コマンドを実行できないアプリ（チャットだけのアプリ）',
+			$http
+				? '- この入口は http なので、チャットだけのアプリではつなげません。私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。'
+				: '- あなたからはつなげません。そのアプリに「コネクタ（リモート MCP サーバー）の追加」があれば、画面のどこを押すかを1つずつ私に案内し、上の入口の URL を入れてもらって、出た「接続の許可」の画面で招待コードを入れてもらってください。なければ、私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。',
+			'',
+			'つながったら、list-post-types を呼んで、使える投稿タイプと、このまま記事を作れることを短く伝えてください。記事を作るときは、list-post-types の返事の制作方針と手順に従ってください。',
+		);
+		return implode( "\n", array_merge( $head, $steps, $use, self::troubleshooting( $url, true, $name ) ) );
+	}
+
+	/** 接続の名前（ファイル名・コマンドに入るので、英数字と . _ - だけ）。 */
+	public static function safe_name( string $name ): string {
+		$name = (string) preg_replace( '/[^A-Za-z0-9._-]/', '', $name );
+		return '' === trim( $name, '.' ) ? 'ship-site' : $name;
+	}
+
+	/** コマンドに入れる URL（引用符・空白・バックスラッシュ・$ を入れない）。 */
+	private static function safe_url( string $url ): string {
+		return (string) preg_replace( '/[\s\'"\\\\`$]/', '', $url );
 	}
 
 	/**
-	 * Claude Code の手順（ブラウザの許可は同じ。鍵の受け取りと登録を AI がコマンドで行う）。
+	 * コマンドを実行できる AI の手順（ブラウザの許可は同じ。鍵の受け取り・保存・アプリへの登録・つながったかの確かめを AI がコマンドで行う）。
 	 * http の入口では、Claude Code は https でない窓口に鍵の受け取りを送らないので、/mcp の認証では最後まで進めない（0.9.30）。
-	 * https の入口でも同じ手順にする（0.9.31）：/mcp の認証は AI から始められず、制作担当者に /mcp・ターミナルを使わせることになるため。
+	 * https の入口でも同じ手順にする（0.9.31）。Codex も同じ手順にする（0.9.32）：codex mcp add はログインを始めて待ったままになり、AI からは最後まで進められないため。
 	 *
 	 * @return list<string>
 	 */
-	public static function claude_code_steps( string $name, string $url ): array {
-		$why   = self::is_http_url( $url )
-			? 'この URL は http なので、Claude Code は鍵の受け取りを送らず、ブラウザで許可しても「Needs authentication」のまま終わります'
-			: '/mcp の認証は、あなた（AI）からは始められず、私が Claude Code の画面やターミナルで操作することになるため';
-		$q     = static fn( string $s ): string => "'" . str_replace( "'", '', $s ) . "'";
-		$base  = (string) preg_replace( '#/mcp/?$#', '', $url ) . '/oauth';
-		$file  = '"$HOME/.ship-mcp-' . $name . '"';
-		$step1 = 'N=' . $q( $name ) . '; B=' . $q( $base ) . '; F=' . $file . '; umask 077; '
-			. 'V=$(openssl rand -base64 48 | tr \'+/\' \'-_\' | tr -d \'=\n\'); D=$(openssl rand -hex 24); '
-			. 'C=$(printf %s "$V" | openssl dgst -sha256 -binary | openssl base64 -A | tr \'+/\' \'-_\' | tr -d \'=\'); '
-			. 'printf \'%s %s\n\' "$D" "$V" > "$F"; L="$B/approve?r=$D.$C"; echo "$L"; '
-			. '(open "$L" || xdg-open "$L") >/dev/null 2>&1; true';
-		$step2 = 'N=' . $q( $name ) . '; U=' . $q( $url ) . '; B=' . $q( $base ) . '; F=' . $file . '; '
-			. 'CL=$(command -v claude || printf %s "$CLAUDE_CODE_EXECPATH"); if [ -z "$CL" ]; then echo "claude コマンドが見つかりません"; exit 1; fi; read D V < "$F"; '
-			. 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do '
-			. 'R=$(curl -sS -X POST "$B/token" --data-urlencode \'grant_type=' . self::DEVICE_GRANT . '\' --data-urlencode "device_code=$D" --data-urlencode "code_verifier=$V"); '
-			. 'case "$R" in *authorization_pending*) sleep 4 ;; *) break ;; esac; done; '
-			. 'A=$(printf %s "$R" | sed -n \'s/.*"access_token":"\([^"]*\)".*/\1/p\'); '
-			. 'if [ -z "$A" ]; then echo "まだ登録できません：$(printf %s "$R" | sed \'s/"[a-z_]*token":"[^"]*"//g\')"; exit 1; fi; '
-			. '"$CL" mcp remove "$N" -s user >/dev/null 2>&1; '
-			. '"$CL" mcp add --transport http --scope user "$N" "$U" --header "Authorization: Bearer $A" >/dev/null && rm -f "$F" && echo "登録しました：$N"';
-		return array(
-			'- Claude Code：/mcp の認証（claude mcp login）は使わないでください（' . $why . '）。代わりに、あなた（AI）が次の2つのコマンドを実行して、ブラウザの許可から登録までを行ってください（Mac・Linux の例。Windows では同じことを PowerShell で行う）。',
-			'  - コマンドは書き換えずに実行してください。途中の値（V・access_token）は画面にも会話にも出さないでください（ファイル ~/.ship-mcp-' . $name . ' は2つ目の最後に消えます）。つながったかの確かめは claude mcp list で行い、claude mcp get は使わないでください（鍵がそのまま表示されます）。',
-			'  - 1つ目（ブラウザで「接続の許可」の画面を開く）：',
-			'    ' . $step1,
-			'  - ブラウザが開いたら、私に「ブラウザの画面に招待コードを入れて『許可する』を押してください。押したら教えてください」と伝えてください。開かなければ、出た URL を私に見せて開いてもらってください。',
-			'  - 2つ目（私が「許可した」と言ったら実行。鍵を受け取って、この PC の Claude Code に登録する）：',
-			'    ' . $step2,
-			'  - 「登録しました」と出たら、新しい会話（または Claude Code の開き直し）で使えると私に伝えてください。「まだ登録できません：…authorization_pending」なら、許可してからもう一度2つ目を実行します。「expired_token」「invalid_grant」なら1つ目からやり直します（招待コードは使用済みになっているので、新しいものが要ります）。',
+	public static function agent_steps( string $name, string $url ): array {
+		$name  = self::safe_name( $name );
+		$url   = self::safe_url( $url );
+		$sh    = '"$HOME/.ship-mcp/' . $name . '.sh"';
+		$why   = 'あなたからは最後まで進められず、私に画面やターミナルの操作を頼むことになるため' . ( self::is_http_url( $url ) ? '。また、この URL は http なので、Claude Code は鍵の受け取りを送らず「Needs authentication」のまま終わります' : '' );
+		$step1 = array_merge(
+			array(
+				'```sh',
+				'mkdir -p "$HOME/.ship-mcp" && chmod 700 "$HOME/.ship-mcp" && cat > ' . $sh . " <<'SHIP_MCP_END'",
+			),
+			explode( "\n", self::helper_script( $name, $url ) ),
+			array(
+				'SHIP_MCP_END',
+				'chmod 700 ' . $sh . ' && sh ' . $sh . ' start',
+				'```',
+			)
+		);
+		return array_merge(
+			array(
+				'■ コマンドを実行できるアプリ（Claude Code・Codex など）は、次の手順で、あなたがつなぎます。',
+				'- /mcp の認証（claude mcp login）・codex mcp add・codex mcp login のログインは使わないでください（' . $why . '）。',
+				'- コマンドは書き換えずに実行してください（Mac・Linux・Windows の Git Bash の例。sh がないときは、同じ流れを PowerShell で行う）。サンドボックスでネットワークや ~/.ship-mcp への書き込みが止められたら、アプリの許可を求めて実行し直してください（許可は私が押します）。',
+				'- 鍵は ~/.ship-mcp/' . $name . '.key に置かれます（この PC の中だけ）。鍵の値は画面にも会話にも出さないでください（cat で表示しない・claude mcp get を使わない）。',
+				'- 1つ目（つなぐための小さなスクリプト ~/.ship-mcp/' . $name . '.sh を作り、ブラウザで「接続の許可」の画面を開く）。囲みの中を、そのまま1回で実行してください：',
+			),
+			$step1,
+			array(
+				'- ブラウザが開いたら、私に「ブラウザの画面に招待コードを入れて『許可する』を押してください。押したら『許可した』と教えてください」と伝えてください。開かなければ、出た URL をそのまま私に見せて、開いてもらってください。',
+				'- 2つ目（私が「許可した」と言ったら実行。鍵を受け取って保存し、このアプリに登録して、つながったかを確かめる）。最後の claude は、Codex なら codex、そのほかのアプリなら other にします：',
+				'    sh ' . $sh . ' connect claude',
+				'- 「つながりました」と出たら、この会話のまま続けられます。「まだつながりません：…authorization_pending」なら、許可が済んでから2つ目をもう一度。「expired_token」「invalid_grant」「access_denied」なら1つ目からやり直します（招待コードは使用済みになるので新しいものが要ります。私が持っていなければ「管理者に送る文」を作ってください）。',
+				'- other のアプリ：次の会話から使えるように、そのアプリの MCP の設定に、上の入口の URL とヘッダー Authorization: Bearer 鍵（鍵は ~/.ship-mcp/' . $name . '.key の中身）を、鍵を画面に出さずに登録してもかまいません。',
+			)
+		);
+	}
+
+	/**
+	 * AI が手元に作る呼び出しのスクリプト（POSIX sh・curl・openssl。返事を読みやすくするのに perl があれば使う）。
+	 *   start：申し込みの番号と秘密を作り、ブラウザで許可の画面を開く
+	 *   connect claude|codex|other：鍵を受け取って保存し、アプリに登録し、list-post-types でつながったかを確かめる
+	 *   ツール名 [引数の JSON のファイル]：MCP のツールを呼ぶ（セッションは使い回し、切れていたら初期化し直す）
+	 * 鍵は画面に出さない。Codex には設定ファイル（config.toml）の http_headers で登録する（codex mcp add はログインを始めて待ったままになるため）。
+	 * rm の対象は ${…:?} の形にする（変数が空のときに消す先が広がらないように。AI のアプリの安全の確かめにも止められない）。
+	 */
+	public static function helper_script( string $name, string $url ): string {
+		$name = self::safe_name( $name );
+		$url  = self::safe_url( $url );
+		$base = (string) preg_replace( '#/mcp/?$#', '', $url ) . '/oauth';
+		$tpl  = <<<'SHIP_HELPER_TPL'
+#!/bin/sh
+# Ship Content MCP の手元の呼び出し（__N__）。sh このファイル start ／ connect claude|codex|other ／ tools ／ ツール名 [引数の JSON のファイル]
+# 鍵（~/.ship-mcp/__N__.key）は、この PC の中だけで使い、画面・会話に出さない。
+N='__N__'; U='__U__'; B='__B__'
+H="$HOME/.ship-mcp"; K="$H/$N.key"; P="$H/$N.pending"; O="$H/$N-out"; umask 077; mkdir -p "$O"
+if [ "$1" = start ]; then
+  V=$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n'); D=$(openssl rand -hex 24)
+  C=$(printf %s "$V" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+  printf '%s %s\n' "$D" "$V" > "$P"; L="$B/approve?r=$D.$C"; echo "$L"
+  (open "$L" || xdg-open "$L" || start "$L") >/dev/null 2>&1; exit 0
+fi
+if [ "$1" = connect ]; then
+  [ -f "$P" ] || { echo "準備ができていません。1つ目のコマンドからやり直してください"; exit 1; }
+  read D V < "$P"; i=0
+  while :; do
+    R=$(curl -sS -X POST "$B/token" --data-urlencode 'grant_type=__G__' --data-urlencode "device_code=$D" --data-urlencode "code_verifier=$V")
+    case "$R" in *authorization_pending*) i=$((i+1)); if [ $i -lt 20 ]; then sleep 4; continue; fi ;; esac
+    break
+  done
+  A=$(printf %s "$R" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+  if [ -z "$A" ]; then
+    E=$(printf %s "$R" | perl -MJSON::PP -e 'local $/; my $e = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; print join(" ", grep { defined && length } $e->{error}, $e->{error_description});' 2>/dev/null)
+    echo "まだつながりません：${E:-$(printf %s "$R" | sed 's/"[a-z_]*token":"[^"]*"//g' | head -c 500)}"; exit 1
+  fi
+  printf '%s\n' "$A" > "$K"; rm -f "${P:?}" "${H:?}/${N:?}.sid"
+  if [ "$2" = claude ]; then
+    CL=$(command -v claude || printf %s "$CLAUDE_CODE_EXECPATH")
+    if [ -n "$CL" ]; then "$CL" mcp remove "$N" -s user >/dev/null 2>&1; "$CL" mcp add --transport http --scope user "$N" "$U" --header "Authorization: Bearer $A" >/dev/null 2>&1 && echo "Claude Code に登録しました（次の会話からは、ツールがそのまま使えます）"; fi
+  fi
+  if [ "$2" = codex ]; then
+    X="${CODEX_HOME:-$HOME/.codex}/config.toml"; mkdir -p "$(dirname "$X")"; touch "$X"
+    awk -v h="[mcp_servers.$N" '{ t = $0; sub(/^[ \t]+/, "", t) } t ~ /^\[/ { s = (index(t, h "]") == 1 || index(t, h ".") == 1) } !s' "$X" > "$X.ship" && cat "$X.ship" > "$X"; rm -f "${X:?}.ship"
+    printf '\n[mcp_servers.%s]\nurl = "%s"\nhttp_headers = { "Authorization" = "Bearer %s" }\n' "$N" "$U" "$A" >> "$X" && echo "Codex に登録しました（次の会話からは、ツールがそのまま使えます）"
+  fi
+  set -- check
+fi
+T=${1#ship-content-}
+if [ -z "$T" ]; then echo "使い方：sh \"$0\" ツール名 [引数の JSON のファイル]（例：sh \"$0\" list-post-types。ツールと引数の一覧：sh \"$0\" tools）"; exit 1; fi
+if [ ! -s "$K" ]; then echo "まだつながっていません。1つ目のコマンドからやり直してください"; exit 1; fi
+A=$(cat "$K"); M=$T; [ "$T" = check ] && M=list-post-types
+Q="$O/.request.$$"; S="$O/.headers.$$"; W="$O/$M.raw"; F="$O/$M.json"; trap 'rm -f "${Q:?}" "${S:?}"' EXIT
+if [ "$T" = tools ]; then printf '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' > "$Q"; else
+{ printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ship-content-%s","arguments":' "$M"
+  if [ -z "$2" ]; then printf '{}'; elif [ "$2" = - ]; then cat; elif [ -f "$2" ]; then cat "$2"; else printf '%s' "$2"; fi
+  printf '}}'; } > "$Q"; fi
+c() { curl -sS -o "$W" -D "$S" -w '%{http_code}' -X POST "$U" -H "Authorization: Bearer $A" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$@"; }
+I=$(cat "$H/$N.sid" 2>/dev/null); Z=
+[ -n "$I" ] && Z=$(c -H "Mcp-Session-Id: $I" --data-binary @"$Q")
+if [ -z "$I" ] || [ "$Z" = 404 ] || [ "$Z" = 400 ]; then
+  Z=$(c --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ship-mcp-sh","version":"1"}}}')
+  I=$(tr -d '\r' < "$S" | sed -n 's/^[Mm][Cc][Pp]-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]-[Ii][Dd]: *//p')
+  if [ "$Z" = 200 ] && [ -n "$I" ]; then
+    printf '%s\n' "$I" > "$H/$N.sid"
+    c -H "Mcp-Session-Id: $I" --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' >/dev/null
+    Z=$(c -H "Mcp-Session-Id: $I" --data-binary @"$Q")
+  fi
+fi
+perl -MJSON::PP -e 'local $/; my $raw = <STDIN>; my $o = JSON::PP->new->utf8->canonical->pretty; my $r = eval { JSON::PP->new->utf8->decode($raw) }; if (ref $r ne "HASH") { print $raw; exit 0 } my $x = exists $r->{error} ? { error => $r->{error} } : exists $r->{result} ? $r->{result} : $r; if (ref $x eq "HASH" && ref $x->{content} eq "ARRAY" && defined $x->{content}[0]{text}) { my $t = $x->{content}[0]{text}; my $i = eval { JSON::PP->new->decode($t) }; if (ref $i) { $x = $i } else { binmode STDOUT, ":utf8"; print $t, "\n"; exit 0 } } print $o->encode($x);' < "$W" > "$F" 2>/dev/null || cp "$W" "$F"
+case "$Z" in
+  200) ;;
+  401) echo "鍵が使えません（接続の期限が切れた・管理者が止めた）。新しい招待コードで、1つ目のコマンドからつなぎ直してください"; exit 1 ;;
+  000|'') echo "サイトにつながりません（ネットワークと URL を確かめてください）"; exit 1 ;;
+  *) echo "サイトの返事が HTTP $Z でした："; head -c 3000 "$F"; echo; exit 1 ;;
+esac
+if [ "$T" = check ]; then
+  L=$(perl -Mutf8 -MJSON::PP -e 'local $/; my $d = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; print join("、", map { "$_->{label}（$_->{name}）" } @{ ($d->{data} || {})->{post_types} || [] });' < "$F" 2>/dev/null)
+  echo "つながりました。この会話のまま使えます（ツールは sh \"$0\" ツール名 で呼べます。引数の名前は sh \"$0\" tools）。使える投稿タイプ：${L:-（$F を見てください）}"; exit 0
+fi
+if [ "$T" = tools ]; then
+  perl -Mutf8 -MJSON::PP -e 'local $/; my $d = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; for my $t (@{ $d->{tools} || [] }) { my $s = $t->{inputSchema} || {}; my %r = map { $_ => 1 } @{ $s->{required} || [] }; my @a = map { my $p = $s->{properties}{$_} || {}; $_ . "（" . ( ref $p->{type} ? join("|", @{ $p->{type} }) : ( $p->{type} || "?" ) ) . ( $r{$_} ? "・必須" : "" ) . "）" } sort keys %{ $s->{properties} || {} }; ( my $n = $t->{name} ) =~ s/^ship-content-//; print "$n：", ( @a ? join("、", @a) : "引数なし" ), "\n"; }' < "$F" 2>/dev/null
+  echo "（引数のくわしい形と説明：$F）"; exit 0
+fi
+Y=$(wc -c < "$F" | tr -d ' ')
+if [ "$Y" -le 30000 ]; then cat "$F"; else echo "返事が長いので、ファイルに保存しました：$F（$Y バイト）。少しずつ読んでください（例：sed -n '1,400p' \"$F\"）"; fi
+SHIP_HELPER_TPL;
+		return strtr(
+			$tpl,
+			array(
+				'__N__' => $name,
+				'__U__' => $url,
+				'__B__' => $base,
+				'__G__' => self::DEVICE_GRANT,
+			)
 		);
 	}
 
 	/**
 	 * つながらないときに、AI が原因を見分けて、管理者に送るか制作担当者が直すかを案内するための文（秘密は入れない）。
 	 *
-	 * @param bool $oauth true：ブラウザで許可する接続、false：トークン
+	 * @param bool   $oauth true：ブラウザで許可する接続、false：トークン
+	 * @param string $name  接続の名前（ブラウザで許可する接続のとき。手元の呼び出し ~/.ship-mcp/名前.sh の案内に使う）
 	 * @return list<string>
 	 */
-	public static function troubleshooting( string $url, bool $oauth ): array {
+	public static function troubleshooting( string $url, bool $oauth, string $name = '' ): array {
+		$sh = '' === $name ? '' : 'sh "$HOME/.ship-mcp/' . self::safe_name( $name ) . '.sh"';
 		$p      = wp_parse_url( $url );
 		$origin = ( is_array( $p ) ? (string) ( $p['scheme'] ?? 'https' ) . '://' . (string) ( $p['host'] ?? '' ) . ( isset( $p['port'] ) ? ':' . $p['port'] : '' ) : '' );
 		$lines  = array( '', 'うまくつながらないとき（登録・ログイン・最初の確認のどこかで止まったとき）は、次の順で原因を見分けてください。' );
@@ -718,11 +858,11 @@ final class OAuth {
 			$lines[] = '2. ブラウザの「接続の許可」の画面に出た言葉で見分ける（制作担当者に聞く）。';
 			$lines[] = '   - 「招待コードが違います」「間違いが続いた」：制作担当者（届いたコードをそのまま貼り直す。続けて間違えたら15分待つ）';
 			$lines[] = '   - 「使用済み」「期限が切れています」「止められています」「このユーザーは、いま MCP を使えません」「ブラウザで許可する接続を使っていません」：管理者（新しい招待コード・設定）';
-			$lines[] = '   - 「AI の登録が見つかりません」「戻り先が登録と違います」：あなた（ログインをやり直す）';
+			$lines[] = '   - 「この画面の URL が欠けています」「この画面は、もう使われました」「AI の登録が見つかりません」「戻り先が登録と違います」：あなた（1つ目のコマンドからやり直す）';
 			$lines[] = '   - ブラウザで ID とパスワードを聞かれて通れない：制作担当者（サイトの確認用の ID とパスワード。分からなければ管理者）';
-			$lines[] = '3. 許可できたのにツールが見えない：制作担当者（新しい会話にする・アプリを開き直す）。それでも Needs authentication のままなら 1. からやり直す。';
-			$lines[] = '   - Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：/mcp の認証（OAuth のログイン）でつなごうとしている。' . ( self::is_http_url( $url ) ? 'URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。' : '' ) . '上の「Claude Code」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
-			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。つなぎ直す（Claude Code は、あなたが上の「Claude Code」の2つのコマンドをやり直す。Codex は、制作担当者に codex mcp login 登録した名前 でログインのやり直しを案内する）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
+			$lines[] = '3. 許可できて「つながりました」と出たのに、ツールが見えない：ふつうのこと（会話の途中で登録したツールは、その会話には出ないアプリが多い）。' . ( '' === $sh ? '新しい会話で使う。' : '上の「この会話でツールを使うとき」のとおり、' . $sh . ' ツール名 で呼んで続ける。制作担当者に新しい会話・アプリの開き直しを頼まない。' );
+			$lines[] = '   - Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：/mcp の認証（OAuth のログイン）でつなごうとしている。' . ( self::is_http_url( $url ) ? 'URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。' : '' ) . '上の「コマンドを実行できるアプリ」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
+			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。つなぎ直す（あなたが上の1つ目・2つ目のコマンドをやり直す。' . ( '' === $sh ? '' : $sh . ' ツール名 が「鍵が使えません」と言ったときも同じ。' ) . 'ほかのアプリで OAuth のログインでつないでいるなら、そのアプリの手順でログインし直す）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
 		} else {
 			$lines[] = '1. あなたがコマンド（curl など）で、上の URL に上のヘッダーを付けて POST し（本文は {"jsonrpc":"2.0","id":1,"method":"ping"}、Content-Type と Accept は application/json）、HTTP の状態と返事を見る。ヘッダーの値は画面に出さない。';
 			$lines[] = '   - 200：サイトの準備はできている（2. へ）';
@@ -735,7 +875,7 @@ final class OAuth {
 		}
 		$lines[] = ( $oauth ? '5' : '4' ) . '. ツールの返事が ok:false のときは、error.who_fixes（admin＝管理者・requester＝制作担当者・ai＝あなた）と error.next_step に従う。';
 		$lines[] = '';
-		$lines[] = 'ツールが使えないあいだも、WordPress の管理画面・サイトへのログイン・ブラウザの操作で代わりをしないでください（写真のアップロードも同じです）。下書きと写真は、この MCP サーバーのツールだけで扱います（写真は get-upload-url、コマンドを実行できなければ prepare-upload → upload-chunk → finish-upload。ツールが最初は見えないアプリでは、ツールの一覧を ship-content や upload で探してください）。制作担当者に WordPress の ID・パスワードを聞く必要もありません。つながりを直してから続けてください。';
+		$lines[] = 'ツールが使えないあいだも、WordPress の管理画面・サイトへのログイン・ブラウザの操作で代わりをしないでください（写真のアップロードも同じです）。下書きと写真は、この MCP サーバーのツールだけで扱います（写真は get-upload-url、コマンドを実行できなければ prepare-upload → upload-chunk → finish-upload。ツールが最初は見えないアプリでは、ツールの一覧を ship-content や upload で探し、なければ' . ( '' === $sh ? '新しい会話にしてください' : '手元の呼び出し（' . $sh . ' ツール名）で呼んでください' ) . '）。制作担当者に WordPress の ID・パスワードを聞く必要もありません。つながりを直してから続けてください。';
 		$lines[] = '原因が管理者のときだけ、制作担当者に「管理者に送る文」を作って見せ、それをコピーして管理者に送るよう伝えてください。文には、サイトの入口の URL・いつ・何をしたか・出た言葉やコード・確かめた結果（上の状態など）・request_id（あれば）・使っている AI の名前を入れます。招待コード・トークン・パスワードは入れないでください。';
 		$lines[] = '原因が制作担当者の側（パソコン・アプリ・入力の写し間違いなど）のときは、管理者には送らせず、何をどう直すかを短く伝えてください。どちらか分からないときは決めつけず、確かめた結果を制作担当者に見せて、もう一度一緒に確かめてください。';
 		return $lines;
