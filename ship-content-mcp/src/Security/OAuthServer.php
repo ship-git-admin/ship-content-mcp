@@ -157,15 +157,6 @@ final class OAuthServer {
 		);
 		register_rest_route(
 			Consts::NS,
-			'/oauth/approve',
-			array(
-				'methods'             => array( 'GET', 'POST' ),
-				'callback'            => array( self::class, 'route_approve' ),
-				'permission_callback' => $open,
-			)
-		);
-		register_rest_route(
-			Consts::NS,
 			'/oauth/token',
 			array(
 				'methods'             => 'POST',
@@ -216,14 +207,14 @@ final class OAuthServer {
 		}
 		$client = OAuth::find_client( $p['client_id'] );
 		if ( null === $client ) {
-			return self::page( self::message_html( 'AI の登録が見つかりません', 'AI の画面から、もう一度つなぎ直してください（登録は、使われないと1日で消えます）。' ), 400 );
+			return self::page( self::message_html( 'AI の登録が見つかりません', 'AI のアプリで、もう一度「接続」（Connect・Authenticate）を押してやり直してください（登録は、使われないと1日で消えます）。' ), 400 );
 		}
 		$target = $p['redirect_uri'];
 		if ( '' === $target && 1 === count( $client['redirect_uris'] ) ) {
 			$target = $client['redirect_uris'][0];
 		}
 		if ( ! OAuth::redirect_matches( $target, $client['redirect_uris'] ) ) {
-			return self::page( self::message_html( '戻り先が登録と違います', 'AI の画面から、もう一度つなぎ直してください。' ), 400 );
+			return self::page( self::message_html( '戻り先が登録と違います', 'AI のアプリで、もう一度「接続」（Connect・Authenticate）を押してやり直してください。' ), 400 );
 		}
 		// ここからの誤りは、AI（戻り先）に返してよい。
 		if ( 'code' !== $p['response_type'] ) {
@@ -243,7 +234,7 @@ final class OAuthServer {
 			return self::back( $target, $p, 'access_denied', '許可されませんでした' );
 		}
 		if ( ! self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS, false ) ) {
-			return self::page( self::form_html( $client, $p, $target, '間違いが続いたので、しばらく受け付けません。15分ほど待ってから、AI の画面でやり直してください。' ), 429 );
+			return self::page( self::form_html( $client, $p, $target, '間違いが続いたので、しばらく受け付けません。15分ほど待ってから、AI のアプリでもう一度「接続」を押してやり直してください。' ), 429 );
 		}
 		$r = OAuth::consume_invite( (string) $request->get_param( 'invite_code' ), $client );
 		if ( is_string( $r ) ) {
@@ -282,85 +273,11 @@ final class OAuthServer {
 		);
 	}
 
-	/**
-	 * 「接続の許可」の画面（受け取りを AI がコマンドで行う形。Claude Code など。0.9.30、https のサイトの Claude Code も 0.9.31）。
-	 * 招待コードの扱いは authorize と同じ。許可しても戻り先はなく、制作担当者が AI に「許可した」と伝える。
-	 */
-	public static function route_approve( \WP_REST_Request $request ): \WP_REST_Response {
-		$get  = static function ( string $k ) use ( $request ): string {
-			$v = $request->get_param( $k );
-			return is_string( $v ) ? mb_substr( trim( $v ), 0, 200 ) : '';
-		};
-		[ $d, $c ] = OAuth::device_params( $get );
-		$name      = '' !== $get( 'n' ) ? $get( 'n' ) : $get( 'amp;n' );
-		$p         = array(
-			'd' => $d,
-			'c' => $c,
-			'n' => $name,
-		);
-		if ( ! self::enabled() ) {
-			return self::page( self::message_html( 'このサイトでは、ブラウザで許可する接続を使っていません', '管理者に確かめてください。' ), 404 );
-		}
-		if ( ! OAuth::valid_device_code( $p['d'] ) || ! OAuth::valid_challenge( $p['c'] ) ) {
-			return self::page( self::message_html( 'この画面の URL が欠けています', 'AI の画面に戻って、1つ目のコマンドからやり直してください（URL は途中で切らずに開きます）。' ), 400 );
-		}
-		if ( OAuth::device_used( $p['d'] ) ) {
-			return self::page( self::message_html( 'この画面は、もう使われました', 'AI の画面に戻ってください。まだつながっていなければ、AI に1つ目のコマンドからやり直すよう頼んでください。' ), 400 );
-		}
-		$client = array(
-			'client_id'   => '',
-			'client_name' => '' === $p['n'] ? 'コマンドでつなぐ AI（Claude Code など）' : mb_substr( $p['n'], 0, 60 ),
-		);
-		if ( 'POST' !== $request->get_method() ) {
-			return self::page( self::form_html( $client, $p, '', '' ) );
-		}
-		if ( 'allow' !== (string) $request->get_param( 'decision' ) ) {
-			OAuth::deny_device( $p['d'] );
-			AuditLog::write( 'oauth', 'denied', '', 'approve: declined by user (' . $client['client_name'] . ')', self::ctx() );
-			return self::page( self::message_html( '許可しませんでした', 'AI の画面に戻って、許可しなかったことを伝えてください。' ) );
-		}
-		if ( ! self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS, false ) ) {
-			return self::page( self::form_html( $client, $p, '', '間違いが続いたので、しばらく受け付けません。15分ほど待ってから、この画面を開き直してください。' ), 429 );
-		}
-		$client['client_id'] = OAuth::device_client( $client['client_name'] );
-		$r                   = OAuth::consume_invite( (string) $request->get_param( 'invite_code' ), $client );
-		if ( is_string( $r ) ) {
-			self::rate( 'inv', 10, 15 * MINUTE_IN_SECONDS );
-			AuditLog::write( 'oauth', 'denied', 'MCP-002', 'approve: invite ' . $r . ' (' . $client['client_name'] . ')', self::ctx() );
-			return self::page( self::form_html( $client, $p, '', self::invite_message( $r ) ), 400 );
-		}
-		OAuth::approve_device( $p['d'], $p['c'], $r['key_id'], $client['client_id'] );
-		AuditLog::write(
-			'oauth',
-			'ok',
-			'',
-			'approved (device): ' . $client['client_name'] . ' until ' . ( $r['expires'] > 0 ? gmdate( 'Y-m-d', $r['expires'] ) : 'unlimited' ),
-			self::ctx(
-				array(
-					'key_id'  => $r['key_id'],
-					'user_id' => $r['user_id'],
-				)
-			)
-		);
-		return self::page( self::message_html( '許可しました', 'AI の画面に戻って、「許可した」と伝えてください。AI が鍵を受け取って登録します（10分以内）。この画面は閉じてかまいません。' ) );
-	}
-
 	public static function route_token( \WP_REST_Request $request ): \WP_REST_Response {
 		if ( ! self::enabled() ) {
 			return self::json( self::e( 'invalid_request', 'このサイトでは OAuth を使っていません' ), 400 );
 		}
 		OAuth::cleanup();
-		if ( OAuth::DEVICE_GRANT === (string) $request->get_param( 'grant_type' ) ) {
-			$out = OAuth::exchange_device( (string) $request->get_param( 'device_code' ), (string) $request->get_param( 'code_verifier' ) );
-			if ( isset( $out['error'] ) ) {
-				if ( 'authorization_pending' !== $out['error'] ) {
-					AuditLog::write( 'oauth', 'denied', 'MCP-002', 'token(device): ' . $out['error'] . ' ' . $out['error_description'], self::ctx() );
-				}
-				return self::json( $out, 400 );
-			}
-			AuditLog::write( 'oauth', 'ok', '', 'token issued (device)', self::ctx() );
-			return self::json( $out, 200 );
-		}
 		$client_id = (string) $request->get_param( 'client_id' );
 		if ( '' === $client_id ) {
 			$client_id = self::basic_client_id();
@@ -493,9 +410,7 @@ final class OAuthServer {
 	private static function form_html( array $client, array $p, string $target, string $error ): string {
 		$scheme = strtolower( (string) strtok( $target, ':' ) );
 		$app    = OAuth::local_app( $target );
-		if ( '' === $target ) {
-			$where = 'このパソコンの中で動いている AI（許可したら、AI の画面に戻って「許可した」と伝えます）';
-		} elseif ( '' !== $app ) {
+		if ( '' !== $app ) {
 			$where = $app . ' のページ（' . (string) wp_parse_url( $target, PHP_URL_HOST ) . '）。許可するとコードが出るので、それを ' . $app . ' の画面に貼ります';
 		} elseif ( OAuth::is_loopback( $target ) ) {
 			$where = 'このパソコンの中で動いている AI';
@@ -512,13 +427,13 @@ final class OAuthServer {
 			. '<dl><dt>つなごうとしている AI</dt><dd>' . esc_html( $client['client_name'] ) . ' <span class="note">（AI が名乗った名前）</span></dd>'
 			. '<dt>許可したあとの戻り先</dt><dd>' . esc_html( $where ) . '</dd>'
 			. '<dt>できること</dt><dd>このサイトの下書きの作成・修正（公開・削除はできません）。期限は、管理者が招待コードごとに決めた期間です。</dd></dl>'
-			. '<div class="warn"><strong>自分の AI に「つないで」と頼んで、この画面が開いたときだけ</strong>許可してください。人から送られてきたリンクで開いた場合は、許可しないでください。</div>'
+			. '<div class="warn"><strong>自分で AI のアプリにこのサイトを登録して「接続」（Connect・Authenticate）を押し、この画面が開いたときだけ</strong>許可してください。人から送られてきたリンクで開いた場合は、許可しないでください。</div>'
 			. ( '' !== $error ? '<div class="err" role="alert">' . esc_html( $error ) . '</div>' : '' )
 			. '<form method="post" autocomplete="off">' . $hidden
 			. '<label for="scm-invite">管理者からもらった招待コード</label>'
 			. '<input type="text" id="scm-invite" name="invite_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" required>'
 			. '<div class="btns"><button type="submit" name="decision" value="allow" class="primary">許可する</button><button type="submit" name="decision" value="deny" formnovalidate>やめる</button></div>'
-			. '</form><p class="small">' . ( '' === $target ? '許可したら、AI の画面に戻って「許可した」と伝えてください。' : ( '' !== $app ? '許可すると、' . $app . ' のページにコードが出ます。「Copy to clipboard」でコピーして、' . $app . ' の画面の「Enter authorization code」に貼ってください。' : '許可すると、AI の画面に戻ります。' ) ) . '招待コードは1回だけ使えます。</p>';
+			. '</form><p class="small">' . ( '' !== $app ? '許可すると、' . $app . ' のページにコードが出ます。「Copy to clipboard」でコピーして、' . $app . ' の画面の「Enter authorization code」に貼ってください。' : '許可すると、AI のアプリに戻ります。' ) . '招待コードは1回だけ使えます。</p>';
 		return self::shell( 'AI からの接続の許可', $body );
 	}
 

@@ -86,9 +86,9 @@ final class ConnectionCode {
 
 	/**
 	 * トークンで直接つなぐための、AI ごとの設定（そのまま貼れる形）。WordPress に依存しない（試験からも使う）。
-	 * prompt（AI に貼る文）は 0.9.33 から招待コードの文と同じ形：AI が手元の呼び出しを作り、アプリに登録して、その会話のまま記事を作れるところまで進める。
+	 * 主に使うのは claude_code（http のサイトの Claude Code。ターミナルに貼って実行する1行）。0.9.35 で「AI に貼る文」（prompt）はなくした。
 	 *
-	 * @return array{prompt:string,claude_code:string,codex:string,json:string}
+	 * @return array{claude_code:string,codex:string,json:string}
 	 */
 	public static function client_configs( string $name, string $url, string $token, string $basic_auth ): array {
 		$headers = array( 'X-Ship-MCP-Token' => $token );
@@ -115,9 +115,7 @@ final class ConnectionCode {
 			),
 			JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
 		);
-		$prompt = OAuth::token_prompt( $name, $url, $headers );
 		return array(
-			'prompt'      => $prompt,
 			'claude_code' => $claude,
 			'codex'       => $codex,
 			'json'        => $json,

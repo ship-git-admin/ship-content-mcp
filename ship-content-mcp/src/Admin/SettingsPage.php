@@ -321,7 +321,7 @@ final class SettingsPage {
 	private static function invite_section( array $users, string $endpoint ): void {
 		$s = Settings::get();
 		echo '<h2>招待コードを発行する（ブラウザで許可する接続・おすすめ）</h2>';
-		echo '<p>制作担当者は「AI に貼る文」を自分の AI（Claude Code・Codex など）に貼るか、AI のアプリ（Claude のアプリ・ChatGPT のアプリ（Codex）・Antigravity）の設定の画面に「入口の URL」を登録します。ブラウザが開くので、制作担当者はその「接続の許可」の画面に招待コードを入れて「許可する」を押します。秘密は AI の会話に入りません。招待コードは ' . esc_html( (string) $s['oauth_invite_days'] ) . ' 日以内に1回だけ使えます。許可した接続の期限は、下の「接続の期限」で選びます（初期 ' . esc_html( OAuth::grant_label( OAuth::grant_days() ) ) . '。初期値は「基本設定」で変えられます）。制作担当者1人のパソコン1台ごとに1つ発行してください。取説は<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help' ) ) . '">「使い方（管理者向け）」</a>と<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help_pm' ) ) . '">「使い方（制作担当者向け）」</a>のタブにあります（制作担当者向けは印刷・PDF にして制作担当者に渡せます）。</p>';
+		echo '<p>制作担当者は、自分の AI のアプリ（Claude のアプリ・Claude Code・ChatGPT のアプリ（Codex）・Antigravity）の設定に「入口の URL」を登録して「接続」を押します。ブラウザに「接続の許可」の画面が開くので、そこに招待コードを入れて「許可する」を押せばつながります（MCP の標準のつなぎ方です。秘密は AI の会話に入りません）。アプリごとの手順（どこを開いて何を入れるか）は<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help_pm' ) ) . '">「使い方（制作担当者向け）」</a>のタブにあります（印刷・PDF にして制作担当者に渡せます）。招待コードは ' . esc_html( (string) $s['oauth_invite_days'] ) . ' 日以内に1回だけ使えます。許可した接続の期限は、下の「接続の期限」で選びます（初期 ' . esc_html( OAuth::grant_label( OAuth::grant_days() ) ) . '。初期値は「基本設定」で変えられます）。制作担当者1人のパソコン1台ごとに1つ発行してください。管理者の手順は<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help' ) ) . '">「使い方（管理者向け）」</a>にあります。</p>';
 		if ( ! $s['auth_oauth'] ) {
 			echo '<div class="notice notice-warning inline"><p>「基本設定」で「ブラウザで許可してつなぐ（OAuth）」が止まっています。</p></div>';
 		}
@@ -366,14 +366,18 @@ final class SettingsPage {
 		}
 		if ( is_array( $result ) ) {
 			echo '<div class="notice notice-success inline" style="padding:12px 16px">';
-			echo '<p><strong>発行しました（鍵 ID ' . esc_html( $result['key_id'] ) . '）。この画面を閉じると、招待コードは二度と表示されません。</strong>下の3つを制作担当者に送ってください。</p>';
-			self::copy_box( 'scm-i-prompt', '① AI に貼る文：制作担当者は自分の AI にそのまま貼ります（秘密は入っていません）', OAuth::pm_prompt( $result['name'], $result['url'] ), 13 );
-			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者はブラウザの「接続の許可」の画面に入れます（AI には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
-			self::copy_box( 'scm-i-url', '③ 入口の URL：AI のアプリ（Claude のアプリ・ChatGPT のアプリ（Codex）・Antigravity）の設定の画面に登録するときに使います（秘密は入っていません）' . ( OAuth::is_http_url( (string) $result['url'] ) ? '。http なので、Claude のアプリのカスタムコネクタには使えません' : ( Settings::get()['oauth_remote_clients'] ? '' : '。Claude のアプリのカスタムコネクタに使うときは、「基本設定」の「Web 版の AI からの接続も許す」をオンにします' ) ), (string) $result['url'], 1 );
+			$is_http = OAuth::is_http_url( (string) $result['url'] );
+			echo '<p><strong>発行しました（鍵 ID ' . esc_html( $result['key_id'] ) . '）。この画面を閉じると、招待コードは二度と表示されません。</strong>下の2つを制作担当者に送ってください。</p>';
+			self::copy_box( 'scm-i-url', '① 入口の URL：制作担当者が AI のアプリの設定に登録します（秘密は入っていません）', (string) $result['url'], 1 );
+			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者は、アプリで「接続」を押すと開くブラウザの「接続の許可」の画面に入れます（AI の会話には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
 			echo '<p><strong>接続の期限：</strong>' . ( OAuth::GRANT_UNLIMITED === (int) $result['grant_days'] ? '無期限（一覧で「止める」を押すか、公開の前に片付けるまで使えます）。' : '制作担当者が許可した日から ' . esc_html( OAuth::grant_label( (int) $result['grant_days'] ) ) . '。切れたら、新しい招待コードを発行して送ります。' ) . '</p>';
-			echo '<p class="description" style="margin-top:12px">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI が自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
-			echo '<p class="description">Claude Code・Codex など、コマンドを実行できる AI は、文の手順で、ブラウザの許可の画面を開くところから、鍵の受け取り・登録・つながったかの確かめまでを自分で行い、その会話のまま記事を作れます（制作担当者は、AI のアプリが「このコマンドを実行してよいか」と聞いたら許可を押し、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです。/mcp・ターミナル・設定ファイル・新しい会話は要りません。Codex など、ネットワークを止める制限（サンドボックス）のあるアプリでも、AI が外で実行する許可を求めます）。' . ( OAuth::is_http_url( (string) $result['url'] ) ? 'この入口は http なので、Claude のアプリのコネクタ（チャット・Web 版）にはつなげません。' : '' ) . '</p>';
-			echo '<p class="description">Claude のアプリ・ChatGPT のアプリ（Codex）・Antigravity は、③をアプリの設定の画面に登録する、それぞれの標準のつなぎ方でもつながります（手順は「使い方（制作担当者向け）」の 4.。Antigravity は、許可の後に出たコードをアプリに貼ります）。</p>';
+			echo '<p class="description" style="margin-top:12px">アプリごとの手順は「使い方（制作担当者向け）」の 4. にあります（Claude のアプリ・Claude Code・ChatGPT のアプリ（Codex）・Antigravity）。印刷・PDF にして、①②と一緒に渡してください。</p>';
+			if ( $is_http ) {
+				echo '<p class="description"><strong>この入口は http です。</strong>ChatGPT のアプリ（Codex）・Antigravity はこのままつながります。Claude のアプリ（デスクトップ・Web 版のチャット）は http の入口にはつなげません。Claude Code を使う制作担当者には、招待コードではなく、下の「トークンを発行する」で Claude Code に登録する1行のコマンドを作って送ります。</p>';
+			} elseif ( ! Settings::get()['oauth_remote_clients'] ) {
+				echo '<p class="description">Claude のアプリ（デスクトップ・Web 版のチャット）でつなぐときは、先に「基本設定」の「Web 版の AI からの接続も許す」をオンにします（Claude のアプリは、Anthropic のサーバーからこのサイトにつなぐため）。</p>';
+			}
+			echo '<p class="description">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI のアプリが自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
 			echo '</div>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';
@@ -387,7 +391,7 @@ final class SettingsPage {
 			echo '<option value="' . esc_attr( (string) $d ) . '"' . selected( $d, OAuth::grant_days(), false ) . '>' . esc_html( $text ) . '</option>';
 		}
 		echo '</select><p class="description">制作担当者が「許可する」を押した日から、この期間つながります。切れたら、新しい招待コードで許可し直します（短い試しなら短く、担当の制作担当者なら長くします）。「無期限」は、一覧で「止める」を押すか、公開の前に片付けるまで使えます。</p></td></tr>';
-		echo '<tr><th><label for="scm-invite-url">入口の URL</label></th><td><input id="scm-invite-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">AI に教える入口です。https:// の入口があれば https:// にしてください（AI によっては、http:// ではブラウザで許可する接続を使えません）。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
+		echo '<tr><th><label for="scm-invite-url">入口の URL</label></th><td><input id="scm-invite-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">制作担当者が AI のアプリに登録する入口です。https:// の入口があれば https:// にしてください（Claude のアプリと Claude Code は、http:// の入口ではブラウザで許可する接続を使えません）。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
 		echo '</table>';
 		submit_button( '招待コードを発行する', 'primary', 'submit', true );
 		echo '</form><hr>';
@@ -399,8 +403,8 @@ final class SettingsPage {
 	 * @param list<\WP_User> $users
 	 */
 	private static function token_section( array $users, string $endpoint ): void {
-		echo '<h2>トークンを発行する</h2>';
-		echo '<p>発行すると、制作担当者が自分の AI（Claude Code・Codex など）にそのまま貼るだけの文が出ます。AI が自分で MCP の設定に登録します。デモサイトで発行しておけば、デモサイトからコピーしたサイトでも、同じトークンが使えます（入口の URL だけサイトごとに変えます）。トークンは合鍵と同じです。漏れたら下の一覧で「止める」を押してください。</p>';
+		echo '<h2>トークンを発行する（http の入口で Claude Code を使うとき）</h2>';
+		echo '<p>Claude Code は、http:// の入口ではブラウザで許可する接続を使えません（https でない窓口には、許可の後の鍵の受け取りを送らないため）。そのときは、ここでトークンを発行し、出てきた1行のコマンドを制作担当者に送ります。制作担当者はターミナル（Windows は PowerShell）に貼って実行するだけで、Claude Code に登録されます。ほかのアプリと https の入口では、上の招待コードを使ってください。トークンは合鍵と同じです（期限はなく、止めるまで使えます）。漏れたら下の一覧で「止める」を押してください。</p>';
 
 		$result = null;
 		$error  = '';
@@ -452,19 +456,18 @@ final class SettingsPage {
 				echo '<textarea id="' . esc_attr( $id ) . '" class="large-text code" rows="' . (int) $rows . '" readonly onclick="this.select()">' . esc_textarea( $text ) . '</textarea>';
 				echo '<button type="button" class="button" onclick="var t=document.getElementById(\'' . esc_attr( $id ) . '\');t.select();if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand(\'copy\');}this.textContent=\'コピーしました\';">コピー</button>';
 			};
-			$copy( 'scm-t-prompt', 'AI に貼る文（Claude Code・Codex など）：これを制作担当者に送り、制作担当者は自分の AI にそのまま貼るだけです', $cmd['prompt'], 14 );
-			echo '<p class="description">コマンドを実行できる AI は、文の手順で、トークンをこのパソコンのファイルに置き、アプリに登録して、つながったかを確かめ、その会話のまま記事を作れます（制作担当者は、AI のアプリが「このコマンドを実行してよいか」と聞いたら許可を押すだけです。ターミナル・設定ファイル・新しい会話は要りません）。文にはトークンが入っているので、招待コードの方式より慎重に渡してください。</p>';
+			$copy( 'scm-t-claude', 'Claude Code に登録するコマンド：制作担当者に送り、制作担当者はターミナル（Windows は PowerShell）に貼って実行します', $cmd['claude_code'], 3 );
+			echo '<p class="description">コマンドにはトークンが入っています。チャットやメールに残らない渡し方（パスワード管理ソフトの共有など）で送ってください。実行したら、制作担当者は Claude Code を起動し（起動していれば終了して起動し直し）、/mcp で「connected」と出ることを確かめます。Claude のデスクトップアプリの「Code」も、同じ登録を使います。</p>';
 			if ( DesktopExtension::available() ) {
 				echo '<p style="margin:14px 0 4px"><strong>Claude デスクトップアプリ（チャット）を使う制作担当者</strong>：このサイト用の拡張機能のファイルと、下のトークンを送ります。制作担当者はファイルを開いて、トークンを貼ります（ファイルにトークンは入っていません）。</p>';
 				echo DesktopExtension::form( $result['url'], $result['basic'], '拡張機能（' . $result['name'] . '.mcpb）をダウンロード' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- form() でエスケープ済み
 			}
 			$copy( 'scm-t-token', 'トークン', $result['token'], 1 );
-			echo '<details style="margin-top:12px"><summary style="cursor:pointer">AI に頼まず、自分で設定するとき（コマンド）</summary>';
-			$copy( 'scm-t-claude', 'Claude Code：ターミナルで実行', $cmd['claude_code'], 3 );
+			echo '<details style="margin-top:12px"><summary style="cursor:pointer">ほかのアプリにトークンで登録するとき（ふだんは招待コードを使います）</summary>';
 			$copy( 'scm-t-codex', 'Codex：ターミナルで実行（~/.codex/config.toml に足します）', $cmd['codex'], 6 );
 			$copy( 'scm-t-json', 'ほかの AI（mcpServers の形の設定。Cursor など）', $cmd['json'], 9 );
 			echo '</details>';
-			echo '<p class="description" style="margin-top:12px">デモサイトからコピーしたサイトでも、このトークンは使えます（同じデータのため）。そのサイト用の「AI に貼る文」は、そのサイトの管理画面でトークンを発行し直して作るのが確実です（文の中の URL は何か所もあるため、手で書き換えない）。</p>';
+			echo '<p class="description" style="margin-top:12px">デモサイトからコピーしたサイトでも、このトークンは使えます（同じデータのため）。コマンドの中の入口の URL はサイトごとに違うので、そのサイトの管理画面で発行し直すのが確実です。</p>';
 			echo '</div>';
 		}
 
@@ -474,7 +477,7 @@ final class SettingsPage {
 		echo '<table class="form-table" role="presentation">';
 		echo '<tr><th><label for="scm-token-user">ユーザー</label></th><td>' . self::user_select( 'scm-token-user', 'user_id', $users, true ) . '<p class="description">トークンで作った下書きは、このユーザーが作ったものになります。ふつうは「MCP 用のユーザー」1人で足ります。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- user_select でエスケープ済み
 		echo '<tr><th><label for="scm-token-label">名前</label></th><td><input id="scm-token-label" name="label" class="regular-text" maxlength="100" value="制作チーム"><p class="description">あとで「止める」ときに見分けるための名前です。</p></td></tr>';
-		echo '<tr><th><label for="scm-token-url">入口の URL</label></th><td><input id="scm-token-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">コマンドに入れる入口です。https:// の入口があれば https:// に変えてもかまいません。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
+		echo '<tr><th><label for="scm-token-url">入口の URL</label></th><td><input id="scm-token-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">コマンドに入れる入口です。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
 		echo '<tr><th><label for="scm-token-basic">Basic 認証（ある場合だけ）</label></th><td><input id="scm-token-basic" name="basic_auth" class="regular-text code" autocomplete="off" placeholder="ID:パスワード"><p class="description">公開前で、サーバーの Basic 認証がかかっているサイトだけ。コマンドに入れるためだけに使い、サーバーには保存しません。</p></td></tr>';
 		echo '</table>';
 		submit_button( 'トークンを発行する', 'primary', 'submit', true );

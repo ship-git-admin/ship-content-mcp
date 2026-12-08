@@ -107,17 +107,8 @@ $check( 'AI の設定：Codex（config.toml に足す）', str_contains( $cfg['c
 $j = json_decode( $cfg['json'], true );
 $check( 'AI の設定：mcpServers の形', 'http' === $j['mcpServers']['ship-example']['type'] && $tok === $j['mcpServers']['ship-example']['headers']['X-Ship-MCP-Token'] );
 $cfg2 = ConnectionCode::client_configs( 'ship-x', 'https://x.invalid/wp-json/ship-content/mcp', $tok, '' );
-$check( 'AI に貼る文（トークン）：名前・入口・鍵のファイルに書くヘッダー・手元の呼び出しが入る（0.9.33）', str_contains( $cfg['prompt'], '名前：ship-example' ) && str_contains( $cfg['prompt'], '入口（MCP サーバー・streamable HTTP）：http://stage.example.invalid/wp-json/ship-content/mcp' ) && str_contains( $cfg['prompt'], "<<'SHIP_MCP_KEY'\nX-Ship-MCP-Token: " . $tok . "\nAuthorization: Basic " . base64_encode( "gate:p'w" ) . "\nSHIP_MCP_KEY\n" ) && str_contains( $cfg['prompt'], "KIND='token'" ) && str_contains( $cfg['prompt'], 'sh "$HOME/.ship-mcp/ship-example.sh" connect claude' ) && str_contains( $cfg['prompt'], '-H @"$K"' ) && 1 === substr_count( $cfg['prompt'], $tok ) );
-$check( 'AI に貼る文（トークン）：設定の書き換え・開き直し・新しい会話を頼まない。サンドボックスは外で実行する許可を求める', str_contains( $cfg['prompt'], 'アプリの開き直し・新しい会話にすることは、私に頼まないでください' ) && str_contains( $cfg['prompt'], 'require_escalated' ) && str_contains( $cfg['prompt'], 'Could not resolve host' ) && ! str_contains( $cfg['prompt'], '新しい会話にする・アプリを開き直す' ) && ! str_contains( $cfg['prompt'], '登録して、使い始める方法を短く教えて' ) );
-$copy_ok = static function ( string $prompt ): bool {
-	if ( ! preg_match( "/<<'SHIP_MCP_END'\n(.*?)\nSHIP_MCP_END\n(?:.*?<<'SHIP_MCP_KEY'\n(.*?)\nSHIP_MCP_KEY\n)?/s", $prompt, $m ) ) {
-		return false;
-	}
-	$body = $m[1] . "\n" . ( isset( $m[2] ) && '' !== $m[2] ? $m[2] . "\n" : '' );
-	return str_contains( $prompt, '" = "' . hash( 'sha256', $body ) . '" ]' ) && str_contains( $prompt, OAuth::COPY_NG ) && str_contains( $prompt, "sed 's/^.*= *//'" );
-};
-$check( 'AI に貼る文：1つ目のコマンドの最後で、書き写したスクリプト（トークンの文はトークンのファイルも）が文と同じかを確かめる（0.9.33）', $copy_ok( $cfg['prompt'] ) && $copy_ok( $cfg2['prompt'] ) && $copy_ok( OAuth::pm_prompt( 'ship-example', 'http://stage.example.invalid/wp-json/ship-content/mcp' ) ) );
-$check( 'AI の設定：Basic 認証がなければ入れない', ! str_contains( $cfg2['claude_code'], 'Authorization' ) && ! str_contains( $cfg2['codex'], 'Authorization' ) && ! str_contains( $cfg2['prompt'], 'Authorization: Basic' ) && str_contains( $cfg2['prompt'], "X-Ship-MCP-Token: " . $tok . "\nSHIP_MCP_KEY\n" ) );
+$check( 'AI の設定：AI に貼る文はない（0.9.35）', ! isset( $cfg['prompt'] ) && ! isset( $cfg2['prompt'] ) && array( 'claude_code', 'codex', 'json' ) === array_keys( $cfg ) );
+$check( 'AI の設定：Basic 認証がなければ入れない', ! str_contains( $cfg2['claude_code'], 'Authorization' ) && ! str_contains( $cfg2['codex'], 'Authorization' ) );
 $check( '同梱の中継プログラムが bridge/ と同じ', file_get_contents( __DIR__ . '/../../ship-content-mcp/assets/bridge/ship-content-mcp-bridge.mjs' ) === file_get_contents( __DIR__ . '/../../bridge/ship-content-mcp-bridge.mjs' ) );
 
 // OAuth（ブラウザで許可する接続）。
@@ -159,23 +150,11 @@ $check(
 	OAuth::redirect_matches( 'http://127.0.0.1:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && ! OAuth::redirect_matches( 'http://127.0.0.1:61000/other', array( 'http://127.0.0.1:53682/callback' ) )
 	&& ! OAuth::redirect_matches( 'http://localhost:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && OAuth::redirect_matches( 'cursor://a/cb', array( 'cursor://a/cb' ) ) && ! OAuth::redirect_matches( 'cursor://a/cb2', array( 'cursor://a/cb' ) )
 );
-$pr = OAuth::pm_prompt( 'ship-example', 'https://x.invalid/wp-json/ship-content/mcp' );
-$check( 'OAuth：AI に貼る文（名前・URL・OAuth・登録のしかた。秘密は入らない）', str_contains( $pr, '名前：ship-example' ) && str_contains( $pr, '入口（MCP サーバー・streamable HTTP）：https://x.invalid/wp-json/ship-content/mcp' ) && str_contains( $pr, 'OAuth' ) && str_contains( $pr, "B='https://x.invalid/wp-json/ship-content/oauth'" ) && str_contains( $pr, '/approve?r=$D.$C' ) && ! str_contains( $pr, '/mcp と打ち' ) && ! str_contains( $pr, 'codex mcp add ship-example' ) && str_contains( $pr, 'connect claude' ) && str_contains( $pr, '.ship-mcp/ship-example-out/' ) && str_contains( $pr, 'ship-example.sh" tools で一覧' ) && ! str_contains( $pr, 'smcp' ) && ! preg_match( '/Bearer [A-Za-z0-9_-]{16}/', $pr ) && str_contains( $pr, 'echo "Authorization: Bearer $A" > "$K"' ) && preg_match( "/<<'SHIP_MCP_END'\n(.*?)\nSHIP_MCP_END\n/s", $pr, $hm ) && ! preg_match( '/\\\\|`|\$\{/', $hm[1] ) && str_contains( $pr, "KIND='oauth'" ) && str_contains( $pr, 'require_escalated' ) );
-
-// つながらないときの案内・誰が直すか。
+$srv_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Security/OAuthServer.php' );
 $check(
-	'つながらないとき（OAuth）：見分け方・管理者に送る文・秘密を入れない指示が入る',
-	str_contains( $pr, 'https://x.invalid/.well-known/oauth-protected-resource' ) && str_contains( $pr, '管理者に送る文' ) && str_contains( $pr, 'who_fixes' ) && str_contains( $pr, '招待コード・トークン・パスワードは入れない' ) && str_contains( $pr, '管理者には送らせず' )
-);
-$check(
-	'つながらないとき（トークン）：見分け方・管理者に送る文が入る',
-	str_contains( $cfg['prompt'], 'ship-example.sh" check を（サンドボックスの外で）実行' ) && str_contains( $cfg['prompt'], '401 で MCP-002' ) && str_contains( $cfg['prompt'], '管理者に送る文' ) && ! str_contains( $cfg['prompt'], '.well-known' )
-);
-$check(
-	'切れたとき：前は使えていた場合の直し方と、管理画面・ブラウザで代わりをしない指示が入る（OAuth・トークン）',
-	str_contains( $pr, '前は使えていたのに' ) && str_contains( $pr, '新しい招待コードを頼む' ) && str_contains( $pr, 'WordPress の管理画面・サイトへのログイン・ブラウザの操作で代わりをしない' )
-	&& str_contains( $cfg['prompt'], '前は使えていたのに' ) && str_contains( $cfg['prompt'], 'WordPress の管理画面・サイトへのログイン・ブラウザの操作で代わりをしない' )
-	&& str_contains( $pr, "\n5. ツールの返事が ok:false" ) && str_contains( $cfg['prompt'], "\n4. ツールの返事が ok:false" )
+	'OAuth：AI がコマンドで鍵を受け取る形（approve・device_code）と AI に貼る文はない。許可の画面は「アプリで接続を押した」前提（0.9.35）',
+	! method_exists( OAuth::class, 'pm_prompt' ) && ! method_exists( OAuth::class, 'helper_script' ) && ! method_exists( OAuth::class, 'exchange_device' ) && ! defined( OAuth::class . '::DEVICE_GRANT' )
+	&& ! str_contains( $srv_src, "'/oauth/approve'" ) && ! str_contains( $srv_src, 'device_code' ) && ! str_contains( $srv_src, '「許可した」' ) && str_contains( $srv_src, '自分で AI のアプリにこのサイトを登録して「接続」' )
 );
 $oauth_src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/ship-content-mcp/src/Security/OAuth.php' );
 $check( 'OAuth：アクセストークンは接続の期限まで（1時間で切らない）', str_contains( $oauth_src, '$access_to = $grant_exp;' ) && ! str_contains( $oauth_src, 'ACCESS_TTL' ) );
@@ -294,7 +273,7 @@ $help_imgs = array_unique( $hm[1] );
 $missing   = array_filter( $help_imgs, static fn( $n ) => ! is_file( __DIR__ . '/../../ship-content-mcp/assets/help/' . $n . '.webp' ) );
 preg_match( "/IMAGES = array\\((.*?)\\);/s", $help_src, $im );
 preg_match_all( "/'([a-z0-9_]+)'/", $im[1] ?? '', $listed );
-$check( '使い方タブ：使う画像がすべて assets/help にあり、一覧（IMAGES）とそろっている', count( $help_imgs ) >= 15 && array() === $missing && array() === array_diff( $help_imgs, $listed[1] ) && array() === array_diff( $listed[1], $help_imgs ) );
+$check( '使い方タブ：使う画像がすべて assets/help にあり、一覧（IMAGES）とそろっている', count( $help_imgs ) >= 10 && array() === $missing && array() === array_diff( $help_imgs, $listed[1] ) && array() === array_diff( $listed[1], $help_imgs ) );
 $check( '使い方タブ：取説の文にサイト名・ドメイン・入口の URL を差し込まない（どの案件でも同じ文。期限の日数だけ設定の値）', ! str_contains( $help_src, '{site}' ) && ! str_contains( $help_src, '{https}' ) && ! str_contains( $help_src, '{endpoint}' ) && ! str_contains( $help_src, 'get_bloginfo' ) && ! str_contains( $help_src, 'home_url' ) && ! preg_match( '/esc_html\\( \\$endpoint/', $help_src ) && str_contains( $help_src, '{invite_days}' ) && str_contains( $help_src, "ENTRY_EXAMPLE = 'https://（サイトのドメイン）/wp-json/ship-content/mcp'" ) );
 $sp_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/SettingsPage.php' );
 $pm_left = array();

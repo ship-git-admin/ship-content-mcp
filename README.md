@@ -29,22 +29,29 @@ REST を止めるコード（セキュリティの Snippet など）があるサ
 
 ## 制作担当者の AI でつなぐ（ブラウザで許可する：OAuth・おすすめ）
 
-管理者が「接続」タブで**招待コード**を発行すると、「AI に貼る文」（秘密なし）・招待コード・入口の URL が出ます。制作担当者は文を自分の AI（Claude Code・Codex など）に貼るか、AI のアプリ（Claude のアプリのカスタムコネクタ・ChatGPT のアプリの MCP servers（Codex）・Antigravity の mcp_config.json）に入口の URL を登録し、ブラウザが開いたら、「接続の許可」の画面に招待コードを入れて「許可する」を押すだけです。秘密は AI の会話に入りません。Claude のアプリのカスタムコネクタは https の入口と「Web 版の AI からの接続も許す」が要ります。Antigravity は、許可の後に出たコードをアプリに貼ります（0.9.34 から）。
+各 AI のアプリの標準のつなぎ方（MCP の OAuth）でつなぎます。管理者が「接続」タブで**招待コード**を発行すると、「① 入口の URL」と「② 招待コード」が出ます。制作担当者は、AI のアプリの設定に①を登録して「接続」（Connect・Authenticate）を押し、ブラウザに開いた「接続の許可」の画面に②を入れて「許可する」を押すだけです。秘密は AI の会話に入りません。アプリごとの手順は、管理画面の「使い方（制作担当者向け）」タブと [docs/REQUESTER_GUIDE.md](docs/REQUESTER_GUIDE.md) にあります。
+
+| アプリ | 登録する場所 | http の入口 |
+|---|---|---|
+| Claude のアプリ（デスクトップ・Web 版のチャット） | Customize → Connectors → Add custom connector | 使えない（https と基本設定の「Web 版の AI からの接続も許す」が要る） |
+| Claude Code | `claude mcp add --transport http --scope user 名前 URL` → `/mcp` → Authenticate | 使えない（トークンのコマンドで登録する。下） |
+| Codex（ChatGPT のデスクトップアプリ・CLI・IDE） | プラグイン → MCP → 追加 → カスタム MCP（ストリーミング可能な HTTP）→ Authenticate。CLI は `codex mcp add 名前 --url URL` | 使える |
+| Antigravity（アプリ・IDE・CLI） | `~/.gemini/config/mcp_config.json` に `serverUrl`（CLI は `agy mcp add 名前 URL`）→ Authenticate → 出たコードを貼る | 使える |
 
 - 招待コードは1回だけ・初期 7日。許可した接続の期限は、招待コードを発行するときに選べる（1週間〜1年・無期限。初期 90日）。AI に渡すトークンも、許可した接続の期限まで使えます（トークンを延長しない AI のアプリでも、途中で切れません）。管理者が止めれば、その場で使えなくなります。
-- Claude Code・Codex など、コマンドを実行できる AI は、AI が手元に小さな呼び出しのスクリプト（`~/.ship-mcp/名前.sh`）を作って許可の画面を開き、制作担当者が許可して「許可した」と伝えると、鍵を受け取ってアプリに登録し、つながったかを確かめます。会話の途中で登録したツールはその会話には出ないアプリが多いので、その会話ではスクリプトで同じツールを呼び、次の会話からは登録したツールを使います（制作担当者に `/mcp`・ターミナル・新しい会話を頼まない。http の入口でも同じ）。
-- Codex など、ネットワークや作業フォルダの外への書き込みを止める制限（サンドボックス）のあるアプリでは、AI が最初から外で実行する許可を求めます（制作担当者は「実行してよいか」に許可を押すだけ。設定ファイルの書き換え・開き直しは頼まない）。
-- サーバーの Basic 認証があるサイトでは、AI が自動で呼ぶ道だけを Basic 認証の例外にします（[docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) の 3.）。
+- サーバーの Basic 認証があるサイトでは、AI のアプリが自動で呼ぶ道だけを Basic 認証の例外にします（[docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) の 3.）。
+- 0.9.30〜0.9.34 にあった「AI に貼る文」（AI がコマンドで許可の画面を開いて鍵を受け取る形）は、0.9.35 でなくしました。
 
-## 制作担当者の AI でつなぐ（トークン）
+## http の入口で Claude Code を使う（トークン）
 
-管理者が「設定 → Ship Content MCP → 接続」でトークンを発行すると、「AI に貼る文」が出ます。制作担当者はそれを自分の AI（Claude Code・Codex など）に貼るだけです。招待コードの文と同じく、AI が手元の呼び出し（`~/.ship-mcp/名前.sh`）とトークンのファイルを作り、アプリに登録して、その会話のまま記事を作れます（ブラウザの許可はありません。0.9.33）。自分で設定するときのコマンドも出ます。例（Claude Code）：
+Claude Code は https でない窓口には許可の後の鍵の受け取りを送らないので、http の入口（公開前の確認用 URL など）ではブラウザで許可する接続を使えません。管理者が「接続」タブでトークンを発行すると、Claude Code に登録する1行のコマンドが出ます。制作担当者はターミナル（Windows は PowerShell）に貼って実行します。
 
 ```bash
-claude mcp add --transport http --scope user ship-example https://example.invalid/wp-json/ship-content/mcp --header 'X-Ship-MCP-Token: smcp_…'
+claude mcp add --transport http --scope user ship-example http://example.invalid/wp-json/ship-content/mcp --header 'X-Ship-MCP-Token: smcp_…'
 ```
 
-- サーバーの Basic 認証があるサイトでは `--header 'Authorization: Basic …'` も付きます（トークンは `X-Ship-MCP-Token` なので、ぶつかりません）。
+- Basic 認証の欄を入れると `--header 'Authorization: Basic …'` も付きます（トークンは `X-Ship-MCP-Token` なので、ぶつかりません）。Basic 認証の例外を入れたサイトでは要りません。
+- Codex・mcpServers の形（Cursor など）の設定も出ます（ふだんは招待コードを使います）。
 - デモサイトで発行したトークンは、デモサイトからコピーしたサイトでもそのまま使えます（入口の URL だけ変える）。
 - 写真は、AI がツール `get-upload-url` でもらった URL に `curl` で送ります。
 - 公開前（制作中）に使う前提です。公開するときは「すべて止めて、MCP を止める」を押し、プラグインを削除します（削除するとプラグインのデータも消えます）。

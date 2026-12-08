@@ -1,5 +1,13 @@
 # 変更の記録
 
+## 0.9.35
+
+- 「AI に貼る文」をやめた（ユーザーの指示「AI に頼らず、各アプリのどこを開いて何を入れるかを覚えて、制作担当者に教えられるように」）。つなぎ方は、どのアプリも、アプリの設定の画面に入口の URL を登録して、ブラウザの許可の画面で招待コードを入れる標準の形（MCP の OAuth：自動登録（DCR）と PKCE）にそろえた。例外は、入口が http のときの Claude Code だけ（Claude Code は https でない鍵の窓口に資格情報を送らないので、管理者が発行したトークンのコマンド `claude mcp add --transport http … --header 'X-Ship-MCP-Token: …'` を1行実行する）。Claude のアプリ（デスクトップ・Web）は Anthropic のサーバーからつなぐので、入口が http なら使えない（変えていない）。
+- 消したもの：AI が鍵を受け取るための許可の窓口 `/oauth/approve` と、鍵の受け取りの device_code の形（0.9.30〜）、「AI に貼る文」（招待コード・トークン）と、AI が作る手元の呼び出し（`~/.ship-mcp/名前.sh`、0.9.32〜）、それを説明する文（サンドボックスの扱い・写し間違いの確かめ・つながらないときの見分け方）。許可の画面は、AI のアプリが開いたときだけ使う（目当ての AI のない許可の画面は出さない）。
+- 管理画面の招待コードの発行の結果は「① 入口の URL」「② 招待コード」の2つと期限だけにし、http の入口なら「Claude Code はトークンで」「Claude のアプリは使えない」、Basic 認証があれば例外の設定の注意を添える。トークンの発行は「http の入口で Claude Code を使うとき」の欄にし、結果は Claude Code のコマンド（Codex の設定は折りたたみ）。WP-CLI の `keys invite`・`keys token` の出力も同じにした。
+- 使い方（制作担当者向け）を、アプリごとの「どこを開いて何を入れるか」に書き直した：Claude Code（https はコマンドで登録して `/mcp` から認証、http はトークンのコマンド）、Claude のアプリ（Customize → Connectors → Add custom connector）、ChatGPT のアプリ（Codex。「プラグイン」→「MCP」→「追加」→「カスタム MCP に接続する」→ タイプ「ストリーミング可能な HTTP」→ URL → 保存する → Authenticate。CLI は `codex mcp add`）、Antigravity（mcp_config.json に serverUrl → Authenticate → コードを貼る）、そのほか（Cursor・VS Code など、URL を登録できるアプリ）。そのあとブラウザで許可する（共通）・つながったか確かめる・困ったとき。使い方（管理者向け）の発行の説明・写真もこの形にした。写真は、全体の流れの図・基本設定（「Web 版の AI からの接続も許す」の説明が古かった）・発行の欄・発行した直後・トークンを発行した直後・許可の画面（Claude Code・Antigravity）・招待コードが違うときを作り直し、AI に貼る文・AI の画面のイメージの5枚を外した。手順書（README・ADMIN_GUIDE・REQUESTER_GUIDE）も同じにした。
+- 試験（http の確認用 URL のデモ）：Codex CLI 0.166（別の設定の場所。アプリの「保存する」と同じ設定を書いて `codex mcp login`）で、AI の登録・許可（ブラウザの代わりにサーバーの中で「許可する」と同じ処理）・鍵の受け取り・ツールの一覧（15 個）まで通った。Claude Code 2.1.328（別の設定の場所）で、管理者が発行したトークンのコマンドをそのまま実行して `claude mcp list` が「✔ Connected」。`/oauth/approve` の経路がなくなり、device_code の形は受け付けないことも確かめた。自己テスト T75（許可の窓口・device_code・AI に貼る文がない）・T76（トークンの結果に文がなく、Claude Code のコマンドにヘッダーがある）。未確認：Claude のアプリのコネクタ（https の試験の場がない）、アプリの画面（ChatGPT・Antigravity・Cursor）での通し、https の入口での Claude Code の OAuth（0.9.0 で確かめたあと変えていない）、Windows。
+
 ## 0.9.34
 
 - 制作担当者に「客の AI にこう指示して」と文を渡すやり方は、AI の動きが毎回違い、サポートで案内しにくい（ユーザーの指摘）。Claude・Codex・Antigravity は、どれもアプリの設定の画面に入口の URL を登録すると、OAuth の自動登録（DCR）と PKCE でブラウザの許可の画面を開く、標準のつなぎ方を持っている。これを使い方・手順書に「つなぎ方B」として、アプリごとの手順で書いた（「AI に貼る文」は「つなぎ方A」として残す）。
