@@ -132,73 +132,14 @@ final class UploadService {
 			);
 		}
 		return array(
-			'note'   => '写真のデータ（base64）は、自分で書き写さないでください（長くて渡せない・間違える）。分割ごとに base64_command と sha256_command を実行し、その出力をそのまま upload-chunk の content_base64 と chunk_sha256 に渡します。コードの中でツールを呼べる AI（Codex の exec など）は、1つのスクリプトの中で、コマンドの出力を変数に入れて upload-chunk を呼び、最後に finish-upload を呼びます。<写真のファイルのパス> は手元の写真のパスに置き換えます。写真に誰でも開ける URL があるなら import-image-url、シェルでネットワークにつなげるなら get-upload-url（curl 1回）の方が簡単です。',
+			'note'   => '写真のデータ（base64）は、自分で書き写さないでください（長くて渡せない・間違える）。分割ごとに base64_command と sha256_command を実行し、その出力をそのまま upload-chunk の content_base64 と chunk_sha256 に渡します。コードの中でツールを呼べる AI（Codex の exec など）は、1つのスクリプトの中で、コマンドの出力を変数に入れて upload-chunk を呼び、最後に finish-upload を呼びます。<写真のファイルのパス> は手元の写真のパスに置き換えます。写真に誰でも開ける URL があるなら stage-photo、シェルでネットワークにつなげるなら get-upload-url（curl 1回）の方が簡単です。',
 			'chunks' => $rows,
 		);
 	}
 
-	/**
-	 * 写真の URL から取り込む（import-image-url）。誰でも開ける http(s) の URL だけ（0.9.7）。
-	 *
-	 * - WordPress の wp_safe_remote_get で読む（このサーバーの中・内側のネットワークの宛先・変わったポートは断る。転送先も同じく確かめる）。
-	 * - 読む大きさは写真の上限まで。JPEG・PNG・WebP だけ（中身で判定）。あとは get-upload-url・finish-upload と同じ登録（メタデータを消す）。
-	 * - 誤りの記録には URL のホスト名だけを残す（URL に鍵が入っていることがあるため）。
-	 *
-	 * @param array<string,mixed> $in post_type, url, filename?, title?, alt?, attach_to_post_id?
-	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}
-	 * @throws DomainError
-	 */
-	public function import_url( array $in ): array {
-		$post_type = (string) ( $in['post_type'] ?? '' );
-		PostTypes::assert_writable( $post_type );
-		$parent = self::check_parent( (int) ( $in['attach_to_post_id'] ?? 0 ), $post_type );
-		$got    = self::fetch_image( (string) ( $in['url'] ?? '' ) );
-		$body   = $got['body'];
-		$host   = $got['host'];
-		$parts  = $got['parts'];
-		$mime   = $got['mime'];
-		$ext  = array(
-			'image/jpeg' => 'jpg',
-			'image/png'  => 'png',
-			'image/webp' => 'webp',
-		)[ $mime ];
-		$base = (string) ( $in['filename'] ?? '' );
-		if ( '' === $base ) {
-			$base = rawurldecode( wp_basename( (string) ( $parts['path'] ?? '' ) ) );
-		}
-		$base     = sanitize_file_name( (string) pathinfo( $base, PATHINFO_FILENAME ) );
-		$filename = ( '' !== $base ? mb_substr( $base, 0, 150 ) : 'photo' ) . '.' . $ext;
-		$sha      = hash( 'sha256', $body );
-		$existing = self::find_existing( $sha );
-		if ( $existing > 0 ) {
-			return array(
-				'data'     => array( 'already_uploaded' => true ) + self::attachment_info( $existing ),
-				'warnings' => array( '同じ写真がすでに登録されているので、その添付 ID を返しました。' ),
-				'log'      => array( 'post_id' => $existing ),
-			);
-		}
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		$tmp = (string) wp_tempnam( $filename );
-		try {
-			if ( '' === $tmp || false === file_put_contents( $tmp, $body ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
-				throw new DomainError( 'SYS-001', 'could not write temp file', true );
-			}
-			$stored = $this->store( $tmp, $filename, $mime, $post_type, $parent, $in, $sha );
-			$tmp    = '';
-		} finally {
-			if ( '' !== $tmp && file_exists( $tmp ) ) {
-				wp_delete_file( $tmp );
-			}
-		}
-		return array(
-			'data'     => $stored['data'] + array( 'source_host' => $host ),
-			'warnings' => $stored['warnings'],
-			'log'      => array( 'post_id' => $stored['id'] ),
-		);
-	}
 
 	/**
-	 * 写真の URL を読み、JPEG・PNG・WebP か確かめる（import-image-url・stage-photo・read-source から使う）。
+	 * 写真の URL を読み、JPEG・PNG・WebP か確かめる（stage-photo・read-source から使う）。
 	 *
 	 * @return array{body:string,host:string,parts:array<string,mixed>,mime:string}
 	 * @throws DomainError

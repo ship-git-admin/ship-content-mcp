@@ -26,5 +26,10 @@ t( 'そろえる表記の行がなければ空', array() === Policies::parse_not
 $f = Policies::notation_found( "外壁のひび割れを補修し、破風板と破風を塗りました。ひび割れは2か所。雨風に強い。破風板の色。", $p );
 t( '数え方', array( '「ひび割れ」2か所 → ヒビ割れ', '「雨風」1か所 → 風雨', '「破風」1か所 → 破風板' ) === $f, json_encode( $f, JSON_UNESCAPED_UNICODE ) );
 t( '合っていれば何も出ない', array() === Policies::notation_found( 'ヒビ割れを補修し、外壁全体を3回塗りで仕上げ、破風板も塗りました。', $p ) );
+// 0.9.37：気をつける言葉
+$c = Policies::parse_caution( "# このサイトの設定\n- 気をつける言葉（使うときは、何をしたかと一緒に）：整える、意識しました、「心がけました」。\n- そろえる表記：ヒビ割れ（「ひび割れ」と書かない）" );
+t( '気をつける言葉の読み取り（かっこの注・かぎかっこ・句点を外す）', array( '整える', '意識しました', '心がけました' ) === $c, json_encode( $c, JSON_UNESCAPED_UNICODE ) );
+t( '気をつける言葉：ひな形のまま（【】）・行がなければ空', array() === Policies::parse_caution( '- 気をつける言葉：【例：整える】' ) && array() === Policies::parse_caution( '- 整える' ) );
+t( '気をつける言葉の数え方（「整えて」「心がけて」にも当たる）', array( '「整える」3か所', '「心がけました」2か所' ) === Policies::caution_found( '表面を整える。下地を整えて塗りました。整えました。丁寧を心がけました。手早さを心がけて', $c ) && '整え' === Policies::caution_stem( '整える' ) && '意識し' === Policies::caution_stem( '意識しました' ) && 'かねません' === Policies::caution_stem( 'かねません' ) );
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

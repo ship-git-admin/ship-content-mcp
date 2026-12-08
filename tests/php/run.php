@@ -103,19 +103,19 @@ $check( '誤りのコードすべてに「誰が直すか」と「次にする�
 $tool_short = array_map( static fn( $t ) => substr( $t, strlen( 'ship-content/' ) ), \ShipContentMcp\MCP\Abilities::TOOLS );
 $ins        = \ShipContentMcp\MCP\Server::INSTRUCTIONS;
 $check(
-	'サーバーの案内に、全部のツールの名前・写真の登録の仕方（英語の言葉も）・代わりをしないことがある',
-	array() === array_filter( $tool_short, static fn( $t ) => ! str_contains( $ins, $t ) ) && str_contains( $ins, 'photo / image' ) && str_contains( $ins, 'attachment_id' ) && str_contains( $ins, 'ブラウザで代わりをしない' ) && mb_strlen( $ins ) <= 600
+	'サーバーの案内は短く（0.9.37：Codex がどのツールの説明にも付けるので 300字まで）、最初のツール・見直し・写真の4つ・ツールの一覧の場所・代わりをしないことがある',
+	array() === array_filter( array( 'list-post-types', 'review-draft', 'stage-photo', 'view-photo', 'edit-photo', 'register-photo' ), static fn( $t ) => ! str_contains( $ins, $t ) ) && in_array( 'ship-content/list-post-types', \ShipContentMcp\MCP\Abilities::TOOLS, true ) && str_contains( $ins, 'meta.tools' ) && str_contains( $ins, 'photo / image' ) && str_contains( $ins, 'attachment_id' ) && str_contains( $ins, 'ブラウザで代わりをしない' ) && mb_strlen( $ins ) <= 300
 );
 $steps = implode( "\n", \ShipContentMcp\MCP\Abilities::STEPS );
 $check( '最初のツール（list-post-types）の返事の手順に、元の記事の読み取り・写真の取り込み→確かめ→加工→登録・保存までがある（0.9.36）', str_contains( $steps, 'read-source' ) && str_contains( $steps, 'stage-photo' ) && str_contains( $steps, 'view-photo' ) && str_contains( $steps, 'edit-photo' ) && str_contains( $steps, 'register-photo' ) && str_contains( $steps, 'get-upload-url' ) && str_contains( $steps, 'validate-draft' ) && str_contains( $steps, 'create-draft' ) && str_contains( $steps, 'update-draft' ) && str_contains( \ShipContentMcp\MCP\Abilities::IMAGE_HINT, 'register-photo' ) && str_contains( $steps, 'source_url' ) );
 $abil_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/MCP/Abilities.php' );
 $check( '写真の4つのツールの説明に英語の言葉（Upload a photo / image）があり、ない名前（upload-local-image）を書かない', 4 === substr_count( $abil_src, "'Upload a photo / image" ) && ! str_contains( $abil_src, 'upload-local-image' ) && ! str_contains( $ins, 'upload-local-image' ) );
 
-$check( 'ツールの印に openWorldHint（このサイトの中だけは false。外のサイトを読む import-image-url だけ true。0.9.6・0.9.7）', 1 === substr_count( $abil_src, '\'openWorldHint\' => $open_world,' ) && 1 === substr_count( $abil_src, '$meta( false, false, true )' ) && str_contains( $abil_src, 'bool $open_world = false' ) );
+$check( 'ツールの印に openWorldHint（全部 false。外のサイトから確かめなしで取り込む import-image-url は 0.9.37 でなくした）', 1 === substr_count( $abil_src, '\'openWorldHint\' => $open_world,' ) && 0 === substr_count( $abil_src, '$meta( false, false, true )' ) && str_contains( $abil_src, 'bool $open_world = false' ) && ! in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
 $hs = \ShipContentMcp\Media\UploadService::how_to_send( 2 );
 $check(
 	'転送の始まりの返事に、分割ごとのコマンドと「書き写さない」の注意がある（0.9.7）',
-	2 === count( $hs['chunks'] ) && str_contains( $hs['chunks'][1]['base64_command'], 'skip=1 count=1' ) && str_ends_with( $hs['chunks'][0]['base64_command'], "| base64 | tr -d '\\n'" ) && str_contains( $hs['chunks'][0]['sha256_command'], 'shasum -a 256' ) && str_contains( $hs['note'], '書き写さない' ) && str_contains( $hs['note'], 'import-image-url' )
+	2 === count( $hs['chunks'] ) && str_contains( $hs['chunks'][1]['base64_command'], 'skip=1 count=1' ) && str_ends_with( $hs['chunks'][0]['base64_command'], "| base64 | tr -d '\\n'" ) && str_contains( $hs['chunks'][0]['sha256_command'], 'shasum -a 256' ) && str_contains( $hs['note'], '書き写さない' ) && str_contains( $hs['note'], 'stage-photo' ) && ! str_contains( $hs['note'], 'import-image-url' )
 );
 $pg = \ShipContentMcp\MCP\Abilities::photo_guide( 12 );
 $pgs = implode( "\n", array_merge( $pg['by_source'], $pg['when_stuck'] ) );
@@ -145,7 +145,7 @@ $check(
 	'保存のときに制作方針の版を確かめ（POLICY-002）、下書きに版を記録し、記事を読むときに返す（0.9.11）',
 	2 === substr_count( $abil_src, "'policy_version'     => \$policy_version," ) && 2 === substr_count( $abil_src, "self::assert_policy_version( \$input );" ) && 2 === substr_count( $abil_src, 'self::record_policy_version(' )
 	&& str_contains( $abil_src, "'policy' => self::saved_policy( \$post_id )," ) && isset( \ShipContentMcp\Core\DomainError::FIX['POLICY-002'] ) && 'ai' === ( new \ShipContentMcp\Core\DomainError( 'POLICY-002' ) )->who_fixes()
-	&& str_contains( $steps, 'policy_version' ) && str_contains( $ins, 'policy_version' )
+	&& str_contains( $steps, 'policy_version' )
 );
 $pt_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Content/PostTypes.php' );
 $check(
@@ -196,9 +196,16 @@ $check(
 	&& str_contains( $steps, 'review-draft' ) && str_contains( $steps, '1文だけの差し替えで済ませない' ) && str_contains( \ShipContentMcp\MCP\Abilities::NEXT_AFTER_SAVE, 'review-draft' ) && str_contains( \ShipContentMcp\MCP\Abilities::NEXT_AFTER_REVIEW, '1文だけの差し替えで済ませない' )
 	&& 2 === substr_count( $abil_src, 'self::review_warnings(' ) && str_contains( $ins, 'review-draft' ) && str_contains( \ShipContentMcp\Content\DraftReview::save_warning( 2 ), 'review-draft' )
 );
+$pg_on = \ShipContentMcp\MCP\Abilities::photo_guide( 12, true );
+$check(
+	'青空への置き換え・電線消し（0.9.37）：初期は「しない」の1文、方針で「する」なら画像生成の決まり。報告の項目を最初の返事と review-draft に',
+	is_string( $pg['sky_and_wires'] ) && str_starts_with( $pg['sky_and_wires'], 'しない' ) && \ShipContentMcp\MCP\Abilities::SKY_RULES === $pg_on['sky_and_wires'] && str_contains( implode( "\n", $pg_on['sky_and_wires'] ), '画像生成' ) && str_contains( implode( "\n", $pg_on['sky_and_wires'] ), 'original=true' )
+	&& str_contains( $abil_src, "Policies::sky_enabled() )" ) && str_contains( $abil_src, "'report' => self::REPORT," ) && str_contains( $abil_src, "'report'         => self::REPORT," ) && 6 === count( \ShipContentMcp\MCP\Abilities::REPORT ) && str_contains( $steps, 'meta.report' )
+	&& str_contains( $abil_src, 'DraftReview::caution_findings( $reading, Policies::caution_words( $post_type ) )' ) && str_contains( $abil_src, 'Policies::caution_found( $all, $caution )' )
+);
 $us_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/UploadService.php' );
 $rf_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/RemoteFetch.php' );
-$check( '写真の URL から取り込む：wp_safe_remote_get・http(s) だけ・ユーザー名なし・大きさの上限・中身で判定・ホスト名だけ記録（0.9.36 で RemoteFetch に分けた）', str_contains( $rf_src, 'wp_safe_remote_get(' ) && str_contains( $rf_src, "array( 'http', 'https' )" ) && str_contains( $rf_src, 'wp_http_validate_url( $url )' ) && str_contains( $rf_src, "isset( \$parts['user'] )" ) && str_contains( $rf_src, "'limit_response_size' => \$max_bytes + 1" ) && str_contains( $us_src, 'RemoteFetch::get(' ) && str_contains( $us_src, 'ImageSniff::sniff( substr( $got[\'body\'], 0, 16 ) )' ) && in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
+$check( '写真の URL を読む（stage-photo・read-source）：wp_safe_remote_get・http(s) だけ・ユーザー名なし・大きさの上限・中身で判定・ホスト名だけ記録（0.9.36 で RemoteFetch に分けた）', str_contains( $rf_src, 'wp_safe_remote_get(' ) && str_contains( $rf_src, "array( 'http', 'https' )" ) && str_contains( $rf_src, 'wp_http_validate_url( $url )' ) && str_contains( $rf_src, "isset( \$parts['user'] )" ) && str_contains( $rf_src, "'limit_response_size' => \$max_bytes + 1" ) && str_contains( $us_src, 'RemoteFetch::get(' ) && str_contains( $us_src, 'ImageSniff::sniff( substr( $got[\'body\'], 0, 16 ) )' ) && ! in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
 
 // 使い方タブ：使う画像がすべてあり、文にサイト固有の名前がない。
 $help_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/HelpPage.php' );

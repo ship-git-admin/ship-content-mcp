@@ -168,6 +168,32 @@ final class PhotoStage {
 	}
 
 	/**
+	 * Imagick が WebP を読めないサーバー（GD は読める）では、GD で開いて PNG にしてから渡す（0.9.37）。
+	 * PNG は劣化しないので、そのあとの処理は JPEG・PNG と同じ。どちらも読めなければそのまま返す（PHOTO-001 になる）。
+	 */
+	private static function webp_for_imagick( string $body, string $mime ): string {
+		if ( 'image/webp' !== $mime || ! function_exists( 'imagecreatefromstring' ) || ! function_exists( 'imagepng' ) ) {
+			return $body;
+		}
+		try {
+			if ( array() !== \Imagick::queryFormats( 'WEBP' ) ) {
+				return $body;
+			}
+		} catch ( \Throwable $e ) {
+			return $body;
+		}
+		$img = @imagecreatefromstring( $body ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( false === $img ) {
+			return $body;
+		}
+		ob_start();
+		$ok  = imagepng( $img, null, 1 );
+		$png = (string) ob_get_clean();
+		imagedestroy( $img );
+		return ( $ok && '' !== $png ) ? $png : $body;
+	}
+
+	/**
 	 * 取り込んだ中身を作業場所に置く（read-source の写真の取り込みからも使う）。
 	 *
 	 * @param array{url:string,host:string,attachment_id:int} $source
@@ -195,6 +221,7 @@ final class PhotoStage {
 		if ( ! wp_mkdir_p( $dir ) ) {
 			throw new DomainError( 'PHOTO-001', 'mkdir failed', true );
 		}
+		$read = self::webp_for_imagick( $body, $mime );
 		try {
 			$im = new \Imagick();
 			if ( 'image/jpeg' === $mime && max( $w0, $h0 ) > 2 * self::WORK_MAX ) {
@@ -202,7 +229,8 @@ final class PhotoStage {
 				[ $hw, $hh ] = PhotoGeometry::fit_long( (int) $w0, (int) $h0, self::WORK_MAX );
 				$im->setOption( 'jpeg:size', $hw . 'x' . $hh );
 			}
-			$im->readImageBlob( $body );
+			$im->readImageBlob( $read );
+			unset( $read );
 			$im->setIteratorIndex( 0 );
 			$im = $im->getImage();
 			$im->autoOrient();

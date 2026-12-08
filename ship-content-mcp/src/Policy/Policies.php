@@ -174,14 +174,112 @@ final class Policies {
 	/** review-draft の checklist に渡す節の見出しの言葉（0.9.25）。 */
 	public const REVIEW_HEADINGS = array( '役割', '通読', '保存の前の確かめ' );
 
+	/** サイト共通の方針から、投稿タイプの節に加えて checklist に入れる節の見出しの言葉（0.9.37）。 */
+	public const SITE_REVIEW_HEADINGS = array( '事実の書き方', '日本語' );
+
 	/**
-	 * review-draft の checklist：その投稿タイプの方針のうち、見出しに「通読」「保存の前の確かめ」を含む節。
-	 * 投稿タイプの方針になければ、サイト共通の方針から。どちらにもなければ空（0.9.25）。
+	 * 制作方針の「気をつける言葉」の行の言葉（サイト共通と、その投稿タイプの方針。0.9.37）。
+	 * 例：「- 気をつける言葉（使うときは、何をしたかと一緒に）：整える、意識しました」。【】が残る行は読まない。
+	 *
+	 * @return list<string>
+	 */
+	public static function caution_words( string $post_type = '' ): array {
+		$p     = self::get();
+		$texts = array( $p['site']['text'] );
+		if ( '' !== $post_type && isset( $p['types'][ $post_type ] ) ) {
+			$texts[] = $p['types'][ $post_type ]['text'];
+		}
+		$out = array();
+		foreach ( $texts as $t ) {
+			$out = array_merge( $out, self::parse_caution( (string) $t ) );
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * 方針の文から「気をつける言葉」の行を読み、言葉の一覧にする。WordPress を使わない（手元の試験からも呼ぶ）。
+	 *
+	 * @return list<string>
+	 */
+	public static function parse_caution( string $text ): array {
+		$out = array();
+		foreach ( preg_split( '/\R/u', $text ) ?: array() as $line ) {
+			if ( false === mb_strpos( $line, '気をつける言葉' ) || false !== mb_strpos( $line, '【' ) ) {
+				continue;
+			}
+			$rest = preg_replace( '/^.*?気をつける言葉(?:（[^）]*）)?\s*[：:]/u', '', $line );
+			if ( null === $rest || $rest === $line ) {
+				continue;
+			}
+			foreach ( preg_split( '/[、,，]/u', (string) preg_replace( '/（[^）]*）/u', '', $rest ) ) ?: array() as $w ) {
+				$w = (string) preg_replace( '/^[\s　。「」]+|[\s　。「」]+$/u', '', $w );
+				if ( '' !== $w && mb_strlen( $w ) <= 20 ) {
+					$out[] = $w;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 文の中の「気をつける言葉」を数える。
+	 *
+	 * @param list<string> $words
+	 * @return list<string> 「整える」3か所 の形
+	 */
+	public static function caution_found( string $text, array $words ): array {
+		$found = array();
+		foreach ( $words as $w ) {
+			$n = mb_substr_count( $text, self::caution_stem( $w ) );
+			if ( $n > 0 ) {
+				$found[] = '「' . $w . '」' . $n . 'か所';
+			}
+		}
+		return $found;
+	}
+
+	/**
+	 * 気をつける言葉の、文の中で探す形（0.9.37）。方針には「整える」「心がけました」の形で書くので、
+	 * 終わりの「る」「ます」「ました」を外して「整えて」「心がけて」にも当てる（残りが2字に満たなければ外さない）。
+	 */
+	public static function caution_stem( string $w ): string {
+		foreach ( array( 'ました', 'ます', 'る' ) as $end ) {
+			$len = mb_strlen( $end );
+			if ( mb_substr( $w, -$len ) === $end && mb_strlen( $w ) - $len >= 2 ) {
+				return mb_substr( $w, 0, -$len );
+			}
+		}
+		return $w;
+	}
+
+	/**
+	 * サイト共通の方針の「このサイトの設定」などにある「- 名前：値」の行の値（0.9.37）。なければ空。【】のままなら空。
+	 */
+	public static function site_setting( string $label ): string {
+		foreach ( preg_split( '/\R/u', (string) self::get()['site']['text'] ) ?: array() as $line ) {
+			if ( preg_match( '/^[\s\-・*]*' . preg_quote( $label, '/' ) . '[^：:]*[：:]\s*(.+)$/u', $line, $m ) ) {
+				$v = trim( $m[1] );
+				return false !== mb_strpos( $v, '【' ) ? '' : $v;
+			}
+		}
+		return '';
+	}
+
+	/** 青空への置き換え・電線消しを「する」サイトか（「このサイトの設定」の行。初期は、しない。0.9.37）。 */
+	public static function sky_enabled(): bool {
+		$v = self::site_setting( '青空への置き換え' );
+		return '' !== $v && 0 === mb_strpos( $v, 'する' );
+	}
+
+	/**
+	 * review-draft の checklist：その投稿タイプの方針のうち、見出しに「役割」「通読」「保存の前の確かめ」を含む節（0.9.25）。
+	 * 0.9.37 から、サイト共通の方針の「事実の書き方」「日本語」の節も後ろに付ける（投稿タイプの方針になければ、サイト共通の「役割」「通読」「保存の前の確かめ」も）。
 	 */
 	public static function review_checklist( string $post_type ): string {
-		$p     = self::get();
-		$found = self::sections( (string) ( $p['types'][ $post_type ]['text'] ?? '' ), self::REVIEW_HEADINGS );
-		return '' !== $found ? $found : self::sections( $p['site']['text'], self::REVIEW_HEADINGS );
+		$p    = self::get();
+		$type = self::sections( (string) ( $p['types'][ $post_type ]['text'] ?? '' ), self::REVIEW_HEADINGS );
+		$site = self::sections( $p['site']['text'], '' !== $type ? self::SITE_REVIEW_HEADINGS : array_merge( self::REVIEW_HEADINGS, self::SITE_REVIEW_HEADINGS ) );
+		return implode( "\n\n", array_filter( array( $type, $site ), static fn( string $x ): bool => '' !== $x ) );
 	}
 
 	/**

@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.36
+Stable tag: 0.9.37
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,13 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.37 =
+* 制作方針を「何を、どこまで」だけにしやすくした：写真の手順・報告の項目はプラグインの手順で返す（list-post-types の meta.report）。review-draft の checklist に、サイト共通の方針の「事実の書き方」「日本語」の節も入れる。
+* 制作方針の「気をつける言葉」の行の言葉を、保存の返事と review-draft（caution_word）で知らせる。大げさに読める言葉（新築のよう・よみがえる・徹底 など）を review-draft で知らせる（exaggeration。お客様の声は見ない）。
+* 青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ案内する（初期はしない）。
+* 写真の URL から確かめなしで取り込む import-image-url をなくした（URL の写真は stage-photo で確かめてから登録する）。サーバーの案内を短くした。
+* Imagick が WebP を読めないサーバーでも、WebP の写真を作業場所に置ける（GD で読む）。
 
 = 0.9.36 =
 * チャットの AI（ファイルやコマンドを使えない会話）でも、写真をサイトのサーバーで取り込み・確かめ・隠す・仕上げ・登録できるようにした（stage-photo・view-photo・edit-photo・register-photo）。元の記事のページを読む read-source を足した。

@@ -62,7 +62,7 @@ final class DraftReview {
 	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'exaggeration', 'caution_word' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -112,6 +112,15 @@ final class DraftReview {
 	private const APPEAR_RE = '/外観(?:に|へ)(?:と)?(?:変わ|な[りっ]|生まれ変わ|仕上が|一新)/u';
 	/** 外観になってよい主語（語の終わり）。 */
 	private const APPEAR_OK = '/(?:家|宅|建物|住宅|全体|外観|見た目|姿)$/u';
+
+	/**
+	 * 大げさに読める言葉（0.9.37）。確認役が「元の記事にあっても誇張」と直した形。お客様の声（お客様の言葉）は見ない。
+	 * 0.9.36 までは制作方針に例を並べていた（例を書くと AI がなぞるので、方針からはずしてここで知らせる）。
+	 */
+	private const EXAGGERATION_RE = '/新築(?:時)?の(?:よう|ような|ように)|新築同様|新品同様|よみがえ|蘇|甦|徹底|最大限|飛躍的|劇的|完璧|万全|完全に|半永久|永久|一生/u';
+
+	/** 1つの言葉について返す、気をつける言葉の指摘の上限（同じ言葉が多いときの返事の長さを抑える）。 */
+	public const CAUTION_PER_WORD = 5;
 
 	private const HEDGE_RE        = '/(?:可能性|場合|おそれ|恐れ|こと)(?:が|も)あります|かもしれません/u';
 	private const HEDGE_DOUBLE_RE = '/(?:やすく|にくく)(?:なる|なって(?:しまう|いく))(?:可能性|おそれ|恐れ|場合|こと(?:が|も)あ)|かねない(?:可能性|おそれ|恐れ)|可能性が(?:ある|高い)(?:おそれ|恐れ|場合)|(?:おそれ|恐れ)がある(?:場合|可能性)/u';
@@ -276,7 +285,7 @@ final class DraftReview {
 		$same = array_map( static fn( array $f ) => array_diff_key( $f, array_flip( array( '_a', '_sa', '_sb' ) ) ), $same );
 		$out  = array_merge( $same, $restate, self::phrase_spread( $reading ), self::word_overuse( $reading ), self::article_counts( $reading ) );
 		foreach ( $reading as $r ) {
-			$out = array_merge( $out, self::off_role( $r ), self::mismatch( $r ), self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
+			$out = array_merge( $out, self::off_role( $r ), self::mismatch( $r ), self::exaggeration( $r ), self::hedge_double( $r ), self::line_per_sentence( $r ), self::word_repeat( $r ), self::long_sentence( $r ), self::no_chain( $r ) );
 		}
 		return $out;
 	}
@@ -733,6 +742,70 @@ final class DraftReview {
 		return substr( $s, $from, $p[0][1] + strlen( $p[0][0] ) - $from );
 	}
 
+
+	/** お客様の声の欄か（お客様の言葉なので、言い回しの指摘をしない）。 */
+	public static function is_voice_field( string $where ): bool {
+		return 1 === preg_match( '/お客様(?:から)?の声/u', $where );
+	}
+
+	/**
+	 * 大げさに読める言葉（0.9.37）。文ごと。お客様の声は見ない。
+	 *
+	 * @param array{where:string,text:string} $r
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	private static function exaggeration( array $r ): array {
+		if ( self::is_voice_field( $r['where'] ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( self::sentences( $r['text'] ) as $s ) {
+			if ( preg_match( self::EXAGGERATION_RE, $s, $m ) ) {
+				$out[] = array(
+					'where'   => $r['where'],
+					'kind'    => 'exaggeration',
+					'message' => '大げさに読める言葉です（「' . $m[0] . '」）。元の資料にあっても、効果を言い切らず、したことと見た目の変わり方をそのまま書いてください（お客様の声の言葉は変えません）。',
+					'excerpt' => self::cut( $s, 80 ),
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 制作方針の「気をつける言葉」が出る文（0.9.37）。お客様の声は見ない。1つの言葉につき CAUTION_PER_WORD 件まで。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @param list<string>                          $words Policies::caution_words()
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function caution_findings( array $reading, array $words ): array {
+		$out  = array();
+		$seen = array();
+		foreach ( $reading as $r ) {
+			if ( self::is_voice_field( $r['where'] ) ) {
+				continue;
+			}
+			foreach ( self::sentences( $r['text'] ) as $s ) {
+				foreach ( $words as $w ) {
+					if ( '' === $w || false === mb_strpos( $s, \ShipContentMcp\Policy\Policies::caution_stem( $w ) ) ) {
+						continue;
+					}
+					$seen[ $w ] = ( $seen[ $w ] ?? 0 ) + 1;
+					if ( $seen[ $w ] > self::CAUTION_PER_WORD ) {
+						continue;
+					}
+					$out[] = array(
+						'where'   => $r['where'],
+						'kind'    => 'caution_word',
+						'message' => '制作方針の「気をつける言葉」（「' . $w . '」）です。何をしたか（何を落とした・埋めた・塗ったか）がこの文で分かるか確かめ、ぼかしになっていれば作業の言葉で書いてください。',
+						'excerpt' => self::cut( $s, 80 ),
+					);
+				}
+			}
+		}
+		return $out;
+	}
 
 	/**
 	 * ぼかしが二重になった言い方（「〜やすくなる可能性があります」など）。文ごと。

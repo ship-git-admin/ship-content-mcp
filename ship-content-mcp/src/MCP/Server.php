@@ -24,9 +24,9 @@ final class Server {
 	 * サーバーの案内（initialize の instructions）。
 	 *
 	 * AI のアプリは、これを会話の初めに入れたり（Claude Code）、どのツールの説明にも付けたり（Codex）する。
-	 * ツールが最初は見えず、AI が名前や説明で探す形のアプリもあるので、全部のツールの名前と順番・写真の登録の仕方を、英語の言葉も入れて短く書く（0.9.5。分類の語を足す add-term は 0.9.13、保存の後の通読 review-draft は 0.9.25）。
+	 * ツールが最初は見えず、AI が名前や説明で探す形のアプリもあるので、最初に呼ぶツールと写真の流れだけを、英語の言葉も入れて短く書く（0.9.5。0.9.37 で、ツールの全部の名前・順番は list-post-types の meta.steps・meta.tools に任せ、Codex で全部のツールの説明に付く分を約3分の1にした）。
 	 */
-	public const INSTRUCTIONS = 'WordPress の下書きを作る・直すツール（公開・削除はできない）。最初に list-post-types を呼ぶ（制作方針と手順が返る。読み直しは get-creation-policy）→ get-acf-schema →（search-posts・get-post。元の記事は read-source）→ validate-draft → create-draft か update-draft（policy_version が要る）→ review-draft で読み直して直してから報告。分類の語は add-term。写真・画像（photo / image）は1枚ずつ stage-photo（URL か attachment_id）→ view-photo（area=check で全体と区画を画像で見る）→ edit-photo（隠す・仕上げ）→ register-photo。返った attachment_id を画像の欄や featured_media に入れる。手元のファイルは get-upload-url、ネットワークなしは prepare-upload → upload-chunk → finish-upload（import-image-url は確かめなし）。困ったら meta.photos。WordPress の管理画面・ログイン・ブラウザで代わりをしない。';
+	public const INSTRUCTIONS = 'WordPress の下書きを作る・直すツール（公開・削除はできない）。最初に list-post-types を呼ぶ（制作方針・手順・写真の手順 meta.photos・ツールの一覧 meta.tools が返る）。保存の後は review-draft。写真・画像（photo / image）は stage-photo → view-photo → edit-photo → register-photo で、返った attachment_id を使う。WordPress の管理画面・ログイン・ブラウザで代わりをしない。';
 
 	private static string $last_error = '';
 

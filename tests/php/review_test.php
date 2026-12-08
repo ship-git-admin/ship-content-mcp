@@ -211,5 +211,26 @@ t( 'checklist：なければ空', '' === Policies::sections( "# 守る決まり\
 $GLOBALS['policy_option'] = array( 'revision' => 3, 'site' => array( 'text' => "# 書いた後に\n## 通読\n- サイト共通の通読" ), 'types' => array( 'works' => array( 'text' => "# 保存の前の確かめ\n- 施工事例の確かめ" ), 'blog' => array( 'text' => "# 書き方\n- 目安" ) ) );
 t( 'checklist：投稿タイプの方針が先、なければサイト共通', "# 保存の前の確かめ\n- 施工事例の確かめ" === Policies::review_checklist( 'works' ) && "## 通読\n- サイト共通の通読" === Policies::review_checklist( 'blog' ) && "## 通読\n- サイト共通の通読" === Policies::review_checklist( 'faq' ) );
 
+// ---- 0.9.37：サイト共通の「事実の書き方」「日本語」・気をつける言葉・大げさな言葉・青空の設定 ----
+$GLOBALS['policy_option'] = array( 'revision' => 4, 'site' => array( 'text' => "# 事実の書き方\n- 資料にない工程は足さない\n# 日本語\n- 1文に1つの話\n# 写真\n- 写真の決まり\n# このサイトの設定\n- 気をつける言葉（使うときは、何をしたかと一緒に）：整える、心がけました\n- 青空への置き換え・電線消し：しない（気になる写真は報告で知らせる）" ), 'types' => array( 'works' => array( 'text' => "# 保存の前の確かめ\n- 施工事例の確かめ" ) ) );
+t( 'checklist：投稿タイプの節の後に、サイト共通の「事実の書き方」「日本語」（0.9.37）', "# 保存の前の確かめ\n- 施工事例の確かめ\n\n# 事実の書き方\n- 資料にない工程は足さない\n\n# 日本語\n- 1文に1つの話" === Policies::review_checklist( 'works' ), json_encode( Policies::review_checklist( 'works' ), JSON_UNESCAPED_UNICODE ) );
+t( '気をつける言葉：サイト共通の行から読む', array( '整える', '心がけました' ) === Policies::caution_words( 'works' ), json_encode( Policies::caution_words( 'works' ), JSON_UNESCAPED_UNICODE ) );
+t( '青空：「しない」なら false', false === Policies::sky_enabled() && str_starts_with( Policies::site_setting( '青空への置き換え' ), 'しない' ) );
+$GLOBALS['policy_option']['site']['text'] = "# このサイトの設定\n- 青空への置き換え・電線消し：する（完成後の写真だけ）";
+t( '青空：「する」なら true', true === Policies::sky_enabled() );
+$GLOBALS['policy_option']['site']['text'] = "# このサイトの設定\n- 青空への置き換え・電線消し：【する・しない】";
+t( '青空：ひな形のまま（【】）・行がなければ false', false === Policies::sky_enabled() && '' === Policies::site_setting( '会社名' ) );
+$rd = array(
+	array( 'where' => '施工後 › テキスト', 'text' => "外壁を塗り替え、新築のような外観によみがえりました。\n表面を整えてから塗りました。ひび割れを整えました。" ),
+	array( 'where' => 'お客様からの声', 'text' => '新築みたいに生まれ変わって、整えてもらえてよかったです。完璧です。' ),
+);
+$ex = array_values( array_filter( R::findings( $rd ), static fn( $f ) => 'exaggeration' === $f['kind'] ) );
+t( '大げさな言葉：文ごとに1件・お客様の声は見ない（0.9.37）', 1 === count( $ex ) && '施工後 › テキスト' === $ex[0]['where'] && str_contains( $ex[0]['message'], '新築のよう' ), json_encode( $ex, JSON_UNESCAPED_UNICODE ) );
+$cw = R::caution_findings( $rd, array( '整える', '心がけました' ) );
+t( '気をつける言葉：「整える」は「整えて」「整えました」にも当たる・お客様の声は見ない', 2 === count( $cw ) && str_contains( $cw[0]['message'], '「整える」' ) && array() === array_filter( $cw, static fn( $f ) => 'caution_word' !== $f['kind'] || 'お客様からの声' === $f['where'] ), json_encode( $cw, JSON_UNESCAPED_UNICODE ) );
+$many = array( array( 'where' => '施工中 › テキスト', 'text' => str_repeat( '壁を整えました。', 8 ) ) );
+t( '気をつける言葉：1つの言葉は ' . R::CAUTION_PER_WORD . ' 件まで', R::CAUTION_PER_WORD === count( R::caution_findings( $many, array( '整える' ) ) ) );
+t( '種類の一覧に exaggeration・caution_word', in_array( 'exaggeration', R::KINDS, true ) && in_array( 'caution_word', R::KINDS, true ) && 0 === R::counts( array() )['caution_word'] );
+
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

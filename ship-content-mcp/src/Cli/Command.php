@@ -19,6 +19,7 @@ use ShipContentMcp\Content\TermService;
 use ShipContentMcp\Core\Consts;
 use ShipContentMcp\Core\Settings;
 use ShipContentMcp\MCP\Abilities;
+use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Security\AccessGate;
@@ -694,6 +695,45 @@ final class Command {
 			'${user_config.token}' === ( $t_man['server']['mcp_config']['env']['SHIP_MCP_TOKEN'] ?? '' ) && ! empty( $t_man['user_config']['token']['sensitive'] ) && ! isset( $t_man['server']['mcp_config']['env']['SHIP_MCP_KEY_ID'] ) && \ShipContentMcp\Admin\DesktopExtension::available(),
 			''
 		);
+
+		// --- 0.9.37：気をつける言葉・大げさな言葉・青空の設定・報告の項目・WebP ---
+		$t_rd = array(
+			array( 'where' => '施工後 › テキスト', 'text' => '外壁を塗り替え、新築のような外観になりました。下地を整えてから塗りました。' ),
+			array( 'where' => 'お客様からの声', 'text' => '新築みたいで、整えてもらえて完璧です。' ),
+		);
+		$t_ex = array_values( array_filter( DraftReview::findings( $t_rd ), static fn( $f ) => 'exaggeration' === $f['kind'] ) );
+		$t_cw = DraftReview::caution_findings( $t_rd, Policies::parse_caution( '- 気をつける言葉（使うときは、何をしたかと一緒に）：整える' ) );
+		$t_pg = Abilities::photo_guide( 12 );
+		$this->check(
+			'T78 気をつける言葉・大げさな言葉（お客様の声は見ない）・青空は初期は「しない」・報告の項目',
+			1 === count( $t_ex ) && 1 === count( $t_cw ) && is_string( $t_pg['sky_and_wires'] ) && is_array( Abilities::photo_guide( 12, true )['sky_and_wires'] ) && 6 === count( Abilities::REPORT ) && ! in_array( 'ship-content/import-image-url', Abilities::TOOLS, true ),
+			'このサイトの方針：気をつける言葉 ' . count( Policies::caution_words() ) . ' 語・青空 ' . ( Policies::sky_enabled() ? 'する' : 'しない' )
+		);
+		$t_webp = '';
+		$t_note = 'GD の WebP なし（試さない）';
+		if ( function_exists( 'imagewebp' ) && function_exists( 'imagecreatetruecolor' ) && class_exists( '\\Imagick' ) ) {
+			$t_img = imagecreatetruecolor( 32, 24 );
+			ob_start();
+			imagewebp( $t_img, null, 80 );
+			$t_webp = (string) ob_get_clean();
+			imagedestroy( $t_img );
+		}
+		$t_ok = true;
+		if ( '' !== $t_webp ) {
+			try {
+				$t_m    = new \ReflectionMethod( PhotoStage::class, 'webp_for_imagick' );
+				$t_read = (string) $t_m->invoke( null, $t_webp, 'image/webp' );
+				$t_im   = new \Imagick();
+				$t_im->readImageBlob( $t_read );
+				$t_ok   = 32 === $t_im->getImageWidth() && 24 === $t_im->getImageHeight();
+				$t_note = $t_read === $t_webp ? 'Imagick が WebP を読める' : 'Imagick が WebP を読めないので GD で PNG にして読む';
+				$t_im->clear();
+			} catch ( \Throwable $e ) {
+				$t_ok   = false;
+				$t_note = mb_substr( $e->getMessage(), 0, 80 );
+			}
+		}
+		$this->check( 'T79 WebP の写真を作業場所に置ける（Imagick が WebP を読めないサーバーは GD で読む）', $t_ok, $t_note );
 
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );

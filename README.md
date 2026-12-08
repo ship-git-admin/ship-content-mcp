@@ -68,7 +68,6 @@ REST を止めるコード（セキュリティの Snippet など）があるサ
 | `ship-content-edit-photo` | 隠す（ぼかし・塗りつぶし）・切り出し・回転・仕上げ（明るさ・コントラスト・彩度）・ひとつ戻す |
 | `ship-content-register-photo` | 作業場所の写真をメディアに登録する（位置情報などを消す。外観の写る写真は、全部の区画を見てからでないと登録しない） |
 | `ship-content-get-upload-url` | 手元の写真のファイルを送る URL（30分・1回）と curl のコマンド。`to_stage` で作業場所に送る |
-| `ship-content-import-image-url` | 誰でも開ける写真の URL から、そのまま取り込む（サイトの中・内側のネットワークの宛先は断る） |
 | `ship-content-prepare-upload`・`ship-content-upload-chunk`・`ship-content-finish-upload` | 写真の分割転送（JPEG・PNG・WebP。返事の `how_to_send` のコマンドの出力をそのまま渡す） |
 
 Claude のアプリの拡張機能（中継プログラム）は、ローカルのツール `ship-content-upload-local-image` も AI に見せます。AI は写真のファイルのパスを渡すだけで、読み込み・分割・送信は中継プログラムが行います。送れるのは `SHIP_MCP_UPLOAD_DIRS`（既定はホームフォルダ）の中の、隠しフォルダでない画像だけです。**メディアの写真は、記事が下書きのままでも URL を知っていれば見られます。** 公開してよい写真だけを登録してください。

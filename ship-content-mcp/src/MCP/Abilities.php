@@ -8,7 +8,7 @@
  * - 読み取り：投稿タイプの一覧・制作方針・ACF の構造・検索・投稿の読み戻し・下書きの通読（review-draft。日本語の気になる所）。
  * - 書き込み（下書きだけ）：検証（dry run）・作成・修正。公開・予約・削除はない。
  * - 写真：サイトの作業場所（stage-photo → view-photo → edit-photo → register-photo。0.9.36）で、取り込み・個人情報の確かめと隠し・仕上げ・登録を行う
- *   （コマンドもファイルも使えない会話の AI でもできる）。ほかに、アップロード用 URL（get-upload-url）・分割転送・URL からの取り込み（import-image-url）。
+ *   （コマンドもファイルも使えない会話の AI でもできる）。ほかに、アップロード用 URL（get-upload-url）・分割転送（0.9.36 までの URL からの取り込み import-image-url は 0.9.37 でなくした）。
  * - 元の記事（ほかのサイトの公開ページ）の文と写真の一覧を読む（read-source。0.9.36）。
  *
  * @package ShipContentMcp
@@ -49,7 +49,6 @@ final class Abilities {
 	public const PREPARE_UPLOAD  = 'ship-content/prepare-upload';
 	public const UPLOAD_CHUNK    = 'ship-content/upload-chunk';
 	public const FINISH_UPLOAD   = 'ship-content/finish-upload';
-	public const IMPORT_IMAGE_URL = 'ship-content/import-image-url';
 	public const ADD_TERM        = 'ship-content/add-term';
 	public const READ_SOURCE     = 'ship-content/read-source';
 	public const STAGE_PHOTO     = 'ship-content/stage-photo';
@@ -64,11 +63,34 @@ final class Abilities {
 	public const STEPS = array(
 		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。元の記事（ほかのサイトのページ）の URL を渡されたら read-source で読む（本文の文と写真の一覧を、ページに出てくる順に返す。自分でページを開くより確か）。写真を登録する前に search-posts で、同じ元の記事から作った記事・下書きがないかを確かめる（あれば新しく作らず、制作担当者に知らせる）。次に get-acf-schema で入力欄を読む。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てと分量に合わせる（見本より大きく短くしない）。元の資料の組み立ては写さず、事実だけを使う。',
 		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
-		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕、人の顔を探す（文字の中身は書き写さない）。③ edit-photo：見つけた物を mask で隠す（area は区画の名前と区画の中の割合 0〜100。工事黒板の名前・住所の欄は style=fill）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画があると PHOTO-003 で登録しない）。青空への置き換え・電線消しは画像生成が要るので、ここではしない（そのまま使い、報告に書く）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
+		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ edit-photo：見つけた物を mask で隠す（area は区画の名前と区画の中の割合 0〜100。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所は area=region で拡大）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画があると PHOTO-003 で登録しない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
 		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する。元の記事から作ったときは source_url に元の記事の URL を入れる）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
-		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、制作方針が報告に求めること（元の資料の情報の一覧・文字数・写真の一覧と個人情報の確かめの結果など）を付けて報告する。',
-		'ツールが見つからない・使えないときも、WordPress の管理画面・ログイン・ブラウザで代わりをしない。',
+		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、meta.report の項目を付けて制作担当者に報告する。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中では一覧を読み直せないアプリが多いので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（鍵は AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
+	);
+
+	/**
+	 * 制作担当者への報告に書くこと（list-post-types と review-draft の返事の meta.report。0.9.37）。
+	 * 0.9.36 までは制作方針の「報告」の節を見に行かせていたが、方針は「何を、どこまで」だけにしたので、報告の形はここで決める。
+	 */
+	public const REPORT = array(
+		'下書きの ID・タイトル・保存した方針の版。',
+		'欄ごとに、元の資料（元の記事・メモ・写真の文字）のどの情報を入れたか。入れなかった情報と、その理由。',
+		'写真ごとに、置き場所と写真の欄の設定（縦長用のリサイズなど）、加工したこと（隠した物と場所・仕上げ・切り出し）、個人情報の確かめの結果（区画に分けた写真は区画の数と、写っていた物と隠し方。なければ「なし」）。使わなかった写真と理由。',
+		'商品名・特徴を確かめた公式のページの URL。足した分類の語。',
+		'review-draft の findings・checklist で直したこと。直さなかったものと、その理由。',
+		'資料に足りなかった情報と、制作担当者に聞きたいこと（足すと記事が良くなる情報）。',
+	);
+
+	/** 青空への置き換え・電線消しを「する」サイトでの決まり（photo_guide の sky_and_wires。0.9.37）。 */
+	public const SKY_RULES = array(
+		'画像を作れる AI（画像生成で写真を直せる）だけが行う。作れないときは元の写真のまま使い、報告に書く。',
+		'直すのは完成後（施工後）の写真の、曇り空を青空に・空にかかる電線を消すことだけ。工事前・工事中の写真は直さない。',
+		'元の写真の大きい版から作り、画像生成には空と電線だけを直すように指示する。明るさ・色は変えさせない（仕上げは後で develop）。',
+		'変えてはいけない所：建物のすべて、工事した部分の仕上がり（色・つや・模様）、周りの物、構図・画角・縦横比・光の向き・影。新しい物を足さない。',
+		'空を Python などで描く・塗る・切り貼りする・合成することはしない（品質が落ちる）。',
+		'作った画像は get-upload-url（to_stage=true）で送り、view-photo で original=true（元の写真）と見比べる。建物・仕上がりが変わっていたら使わず、元の写真で進める。',
+		'直した写真は報告に書く（直したこと・見比べた結果）。',
 	);
 
 	/** get-acf-schema の返事に付ける、画像の欄の入れ方。 */
@@ -80,10 +102,14 @@ final class Abilities {
 	 * 2026-11-25、Codex の AI が写真を登録できずに止まった（承認待ち・base64 を渡せない）。どの AI でも、
 	 * 「次の方法に移る」「最後は写真なしで下書きを作って制作担当者に伝える」まで迷わないように書く。
 	 *
-	 * @return array{by_source:list<string>,when_stuck:list<string>}
+	 * 0.9.37：青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ案内する（初期はしない）。
+	 * やり方（画像生成の決まり）は方針ではなく、ここに置く。
+	 *
+	 * @return array{by_source:list<string>,when_stuck:list<string>,sky_and_wires:string|list<string>}
 	 */
-	public static function photo_guide( int $max_mb ): array {
+	public static function photo_guide( int $max_mb, bool $sky = false ): array {
 		return array(
+			'sky_and_wires' => $sky ? self::SKY_RULES : 'しない（制作方針の「このサイトの設定」）。曇り空・電線はそのまま使い、気になる写真は報告に書く。',
 			'by_source'  => array(
 				'1. 元のページ・写真に誰でも開ける URL がある：stage-photo に写真の URL を渡す（read-source に stage_photos=true を付けると、ページの写真をまとめて置ける）。401・403 が返る URL はログインが要るので読めない → 写真を手元に保存して 2 へ。',
 				'2. AI が使えるパソコンに写真のファイルがある：get-upload-url を to_stage=true と local_path（手元の写真の場所）付きで呼び、返ってきた curl をそのまま実行する。返事の data.stage_id で view-photo に進む。curl がネットワークにつなげない（サンドボックスなど）ときは、アプリにネットワークを使う許可を求めるか、3 へ。',
@@ -93,7 +119,7 @@ final class Abilities {
 			),
 			'when_stuck' => array(
 				'同じ方法で2回失敗したら、同じことを繰り返さず、上の次の方法に移る。',
-				'ツールを呼んだまま応答がない・承認を待ったまま進まない：写真のデータが入ったツールの承認で止まることがある。制作担当者にアプリの承認の画面を確かめてもらい、だめなら別の方法（import-image-url・get-upload-url）に移る。',
+				'ツールを呼んだまま応答がない・承認を待ったまま進まない：写真のデータが入ったツールの承認で止まることがある。制作担当者にアプリの承認の画面を確かめてもらい、だめなら上の次の方法に移る。',
 				'MEDIA-001（分割が届いていない・転送の失敗）：how_to_send のコマンドで、届いていない番号の分割だけを送り直す。2回失敗したら 1 か 2 の方法に移る。',
 				'MEDIA-002（形式・大きさ）：JPEG・PNG・WebP にする（iPhone の HEIC は JPEG に）、' . $max_mb . 'MB 以下に縮める。できるならあなたが変換してよい。',
 				'MEDIA-003（URL から読めない）：ページの URL ではなく写真そのものの URL か、ログインなしで開けるかを確かめる。だめなら 2 の方法で。',
@@ -109,7 +135,7 @@ final class Abilities {
 	}
 
 	/** 自作サーバーに載せるツール（この順で一覧に出る）。 */
-	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::READ_SOURCE, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::REVIEW_DRAFT, self::ADD_TERM, self::STAGE_PHOTO, self::VIEW_PHOTO, self::EDIT_PHOTO, self::REGISTER_PHOTO, self::GET_UPLOAD_URL, self::IMPORT_IMAGE_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
+	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::READ_SOURCE, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::REVIEW_DRAFT, self::ADD_TERM, self::STAGE_PHOTO, self::VIEW_PHOTO, self::EDIT_PHOTO, self::REGISTER_PHOTO, self::GET_UPLOAD_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
 
 	/** 成功を記録しないツール（分割・写真を見る回数だけ行が増えるため。失敗は記録する）。 */
 	private const QUIET_ON_SUCCESS = array( self::UPLOAD_CHUNK, self::VIEW_PHOTO );
@@ -144,7 +170,7 @@ final class Abilities {
 				// Codex は「壊さない・外に触れない」が明示されたツールを、承認なしで通す。付けないと写真の分割
 				// （upload-chunk。写真の base64 が丸ごと承認に入る）でも承認を待ち、止まっていた（0.9.6）。
 				// 既存の下書きを直す update-draft は destructive のままなので、承認が要る。
-				// 写真の URL から取り込む import-image-url だけは、外のサイトを読むので true（Codex は承認を求める。引数は短い）。
+				// 0.9.7〜0.9.36 は、写真の URL から確かめなしで取り込む import-image-url だけ true だった（0.9.37 でなくした。URL の写真は stage-photo で確かめてから登録する）。
 				'openWorldHint' => $open_world,
 			),
 		);
@@ -459,7 +485,7 @@ final class Abilities {
 		self::add(
 			self::REVIEW_DRAFT,
 			'下書きを通して読む（書かない）',
-			'Proofread / read the draft through（下書きを頭から通して読み、日本語の気になる所を返す。読むだけ）。create-draft・update-draft で保存した後に必ず呼ぶ。reading：記事を画面の順に並べた文（where は欄のラベルの道筋）。findings：機械で見つけた気になる所（same_content＝別の欄にほぼ同じ文、restate＝別の欄に同じ言い回し、hedge_many・hedge_double＝ぼかしの多用・二重、stock_phrase＝決まり文句の多用、line_per_sentence＝1文ずつの改行、word_repeat＝1文に同じ語、long_sentence＝長い文、no_chain＝「の」の連続）。checklist：制作方針の「通読」「保存の前の確かめ」の節。記事を通して読み、findings と checklist を照らして、直す所は欄ごとに通して書き直してから update-draft で保存し、もう一度呼んで確かめる。' . self::UNTRUSTED,
+			'Proofread / read the draft through（下書きを頭から通して読み、日本語の気になる所を返す。読むだけ）。create-draft・update-draft で保存した後に必ず呼ぶ。reading：記事を画面の順に並べた文（where は欄のラベルの道筋）。findings：機械で見つけた気になる所（same_content＝別の欄にほぼ同じ文、restate＝別の欄に同じ言い回し、hedge_many・hedge_double＝ぼかしの多用・二重、stock_phrase＝決まり文句の多用、line_per_sentence＝1文ずつの改行、word_repeat＝1文に同じ語、long_sentence＝長い文、no_chain＝「の」の連続、exaggeration＝大げさに読める言葉、caution_word＝制作方針の「気をつける言葉」）。checklist：制作方針の「保存の前の確かめ」と、サイト共通の「事実の書き方」「日本語」の節。記事を通して読み、findings と checklist を照らして、直す所は欄ごとに通して書き直してから update-draft で保存し、もう一度呼んで確かめる。' . self::UNTRUSTED,
 			array(
 				'type'                 => 'object',
 				'properties'           => array(
@@ -792,47 +818,6 @@ final class Abilities {
 			$meta( false )
 		);
 		self::add(
-			self::IMPORT_IMAGE_URL,
-			'写真の URL から取り込む',
-			'Import a photo / image from a URL into the WordPress media library without checks（写真の URL から、確かめ・加工なしでそのまま登録する）。誰でも開ける http・https の写真そのものの URL を渡すと、サイトが読み込んでメディアに登録し、attachment_id と URL を返す。1枚ごとに呼ぶ。個人情報の確かめ・仕上げが要る写真（建物の外観・工事黒板・人・車の写る写真、完成後の写真）は、これではなく stage-photo に URL を渡す（確かめずに登録した写真は review-draft が知らせる）。ログインが要る URL（共有ドライブの非公開のリンクなど）・写真のページの URL・手元のファイルは読めないので、手元のファイルは get-upload-url で送る。写真は必ずこのツールたちで登録する（WordPress の管理画面やブラウザで上げない）。' . UploadService::PUBLIC_NOTICE,
-			array(
-				'type'                 => 'object',
-				'properties'           => array(
-					'post_type'         => $post_type,
-					'url'               => array(
-						'type'        => 'string',
-						'minLength'   => 8,
-						'maxLength'   => 2000,
-						'pattern'     => '^https?://',
-						'description' => '写真そのものの URL（http・https。JPEG・PNG・WebP）。',
-					),
-					'filename'          => array(
-						'type'        => 'string',
-						'maxLength'   => 200,
-						'description' => '任意。登録するときのファイル名（拡張子は中身に合わせて付け直す）。',
-					),
-					'title'             => array(
-						'type'      => 'string',
-						'maxLength' => 200,
-					),
-					'alt'               => array(
-						'type'        => 'string',
-						'maxLength'   => 300,
-						'description' => '代替テキスト（写真の内容を短く。お客様の名前・住所は入れない）。',
-					),
-					'attach_to_post_id' => array(
-						'type'        => 'integer',
-						'minimum'     => 1,
-						'description' => '任意。同じ投稿タイプの下書きに添付するとき。',
-					),
-				),
-				'required'             => array( 'post_type', 'url' ),
-				'additionalProperties' => false,
-			),
-			array( self::class, 'import_image_url' ),
-			$meta( false, false, true )
-		);
-		self::add(
 			self::PREPARE_UPLOAD,
 			'写真の転送を始める',
 			'Upload a photo / image without shell commands, step 1 of 3（写真・画像をコマンドなしで登録する1つ目）。写真（JPEG・PNG・WebP）をメディアに登録する転送を始める。ファイル名・MIME・大きさ・ファイル全体の SHA-256 を送ると、upload_session_id と分割の大きさ（chunk_size）を返す。続けて upload-chunk → finish-upload。同じ写真がすでに登録されていれば attachment_id を返す（転送は不要）。登録した写真は確かめ・加工の前なので、返った attachment_id を stage-photo に渡し、view-photo・edit-photo の後に register-photo で登録し直して、その attachment_id を使う。シェルのコマンドを実行できる AI は get-upload-url（to_stage=true）を使う方が簡単。' . UploadService::PUBLIC_NOTICE,
@@ -1022,7 +1007,8 @@ final class Abilities {
 			'meta'     => array(
 				'notice' => '下書きの作成・修正ができるのは writable が true の投稿タイプだけです。公開・削除はできません。',
 				'steps'  => self::STEPS,
-				'photos' => self::photo_guide( (int) Settings::get()['media_max_mb'] ),
+				'photos' => self::photo_guide( (int) Settings::get()['media_max_mb'], Policies::sky_enabled() ),
+				'report' => self::REPORT,
 				// この版のツール（AI のアプリでの名前）。AI が自分の一覧と比べ、足りなければ新しい会話でつなぎ直す（0.9.15）。
 				'tools'  => self::client_tool_names(),
 				'plugin_version' => SHIP_CONTENT_MCP_VERSION,
@@ -1255,7 +1241,7 @@ final class Abilities {
 	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
 
 	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
-	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。exaggeration（大げさに読める言葉）は言い切りをやめ、caution_word（制作方針の気をつける言葉）は何をしたかが分かる文にします（0.9.37）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
 
 	/**
 	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。
@@ -1278,6 +1264,7 @@ final class Abilities {
 			'counts'         => DraftReview::counts( $findings ),
 			'notice'         => 'findings は機械で見つけた目安で、当たらないものもあります（直さないときは、理由を報告に書く）。where は reading の欄（「（3番目）」は同じ名前の欄・行の順番）。決まりは制作方針と checklist が先です。',
 			'policy_version' => Policies::version(),
+			'report'         => self::REPORT,
 		);
 		if ( count( $findings ) > DraftReview::MAX_FINDINGS ) {
 			$meta['truncated'] = 'findings が多いので、初めの ' . DraftReview::MAX_FINDINGS . ' 件だけを返しました（数は counts）。直してからもう一度呼ぶと、残りが出ます。';
@@ -1327,7 +1314,13 @@ final class Abilities {
 				$tail[] = $f;
 			}
 		}
-		return array_merge( $material, $head, $cross, $tail );
+		// 制作方針の「気をつける言葉」（0.9.37。サイトごとに方針で決める）。
+		try {
+			$caution = DraftReview::caution_findings( $reading, Policies::caution_words( $post_type ) );
+		} catch ( \Throwable $e ) {
+			$caution = array();
+		}
+		return array_merge( $material, $head, $cross, $tail, $caution );
 	}
 
 	/**
@@ -1547,8 +1540,9 @@ final class Abilities {
 	 * @return list<string>
 	 */
 	public static function notation_warnings( string $post_type, array $in ): array {
-		$pairs = Policies::notation_pairs( $post_type );
-		if ( array() === $pairs ) {
+		$pairs   = Policies::notation_pairs( $post_type );
+		$caution = Policies::caution_words( $post_type );
+		if ( array() === $pairs && array() === $caution ) {
 			return array();
 		}
 		$texts = array();
@@ -1560,11 +1554,17 @@ final class Abilities {
 				}
 			}
 		);
-		$found = Policies::notation_found( implode( "\n", $texts ), $pairs );
-		if ( array() === $found ) {
-			return array();
+		$all   = implode( "\n", $texts );
+		$out   = array();
+		$found = array() === $pairs ? array() : Policies::notation_found( $all, $pairs );
+		if ( array() !== $found ) {
+			$out[] = '表記：制作方針の「そろえる表記」に合わない言葉があります（' . implode( '、', $found ) . '）。お客様の声・スタッフのコメントも、表記だけはそろえます（言い回し・気持ちの言葉は変えない）。';
 		}
-		return array( '表記：制作方針の「そろえる表記」に合わない言葉があります（' . implode( '、', $found ) . '）。お客様の声・スタッフのコメントも、表記だけはそろえます（言い回し・気持ちの言葉は変えない）。' );
+		$used = array() === $caution ? array() : Policies::caution_found( $all, $caution );
+		if ( array() !== $used ) {
+			$out[] = '言葉：制作方針の「気をつける言葉」があります（' . implode( '、', $used ) . '）。使うときは、何をしたかが分かる文にします（場所は review-draft の caution_word）。';
+		}
+		return $out;
 	}
 
 	/**
@@ -1627,14 +1627,6 @@ final class Abilities {
 	 */
 	public static function finish_upload( array $input ): array {
 		return ( new UploadService() )->finish( $input );
-	}
-
-	/**
-	 * @param array<string,mixed> $input
-	 * @return array<string,mixed>
-	 */
-	public static function import_image_url( array $input ): array {
-		return ( new UploadService() )->import_url( $input );
 	}
 
 	/**
