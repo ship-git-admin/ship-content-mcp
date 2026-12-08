@@ -795,12 +795,25 @@ final class Command {
 				&& false !== strpos( $p_https, "B='https://example.test/wp-json/ship-content/oauth'" ) && false !== strpos( $p_https, '/approve?r=$D.$C' ) && false !== strpos( $p_https, $oa::DEVICE_GRANT ) && false === strpos( $p_https, 'この URL は http なので' )
 				&& false === strpos( $p_http . $p_https, '/mcp と打ち' ) && false === strpos( $p_http . $p_https, '/mcp → 登録した名前' ) && false === strpos( $p_https, 'codex mcp add ship-example' ) && false === strpos( $p_https, 'codex mcp login ship-example' )
 				&& false !== strpos( $p_https, "<<'SHIP_MCP_END'" ) && false !== strpos( $p_https, "\nSHIP_MCP_END\n" ) && false !== strpos( $p_https, 'sh "$HOME/.ship-mcp/ship-example.sh" connect claude' ) && false !== strpos( $p_https, 'この会話でツールを使うとき' )
-				&& false !== strpos( $helper, 'mcp add --transport http --scope user' ) && false !== strpos( $helper, 'http_headers = { "Authorization" = "Bearer %s" }' ) && false !== strpos( $helper, 'Mcp-Session-Id' ) && false !== strpos( $helper, '"method":"tools/list"' ) && false !== strpos( $helper, 'Q="$O/.request.$$"' ) && false !== strpos( $helper, 'rm -f "${P:?}"' ) && false === strpos( $helper, 'SHIP_MCP_END' )
+				&& false !== strpos( $helper, 'mcp add --transport http --scope user' ) && false !== strpos( $helper, 'echo "Authorization: Bearer $A" > "$K"' ) && ! preg_match( '/\\\\|`|\$\{/', $helper ) && false !== strpos( $helper, 'http_headers = { %s }' ) && false !== strpos( $helper, '-H @"$K"' ) && false !== strpos( $helper, 'Mcp-Session-Id' ) && false !== strpos( $helper, '"method":"tools/list"' ) && false !== strpos( $helper, 'Q="$O/.request.$$"' ) && false !== strpos( $helper, 'rm -f "$P" "$H/$N.sid"' ) && false === strpos( $helper, 'SHIP_MCP_END' )
 				&& 'ship-examplerm' === $oa::safe_name( "ship-example'; rm" ) && false !== strpos( $oa::helper_script( "a'b", "https://x.test/wp-json/ship-content/mcp'\"" ), "N='ab'; U='https://x.test/wp-json/ship-content/mcp'; B='https://x.test/wp-json/ship-content/oauth'" )
 				&& $oa::valid_device_code( $dv ) && ! $oa::valid_device_code( 'abc' ) && $oa::valid_challenge( str_repeat( 'A', 43 ) ) && ! $oa::valid_challenge( str_repeat( 'A', 42 ) )
 				&& array( $dv, $ch ) === $dp_r && array( $dv, $ch ) === $dp_amp
 				&& 'authorization_pending' === ( $pending['error'] ?? '' ) && 'access_denied' === ( $denied['error'] ?? '' ) && ! $oa::device_used( $dv ),
 			( $pending['error'] ?? 'ok' ) . ' / ' . ( $denied['error'] ?? 'ok' )
+		);
+
+		// --- トークンの文も、AI が最後までつなぐ。サンドボックスでは外で実行する許可を求める（0.9.33） ---
+		$t_tok = 'smcp_k0123456789abcdef_' . str_repeat( 'Q', 43 );
+		$t_cfg = ConnectionCode::client_configs( 'ship-example', 'https://example.test/wp-json/ship-content/mcp', $t_tok, 'gate:pw' );
+		$t_p   = $t_cfg['prompt'];
+		$this->check(
+			'T76 トークンの文も、手元の呼び出しとトークンのファイルを作って登録し、その会話のまま使う。両方の文に、サンドボックスの外で実行する許可を求める案内（設定の書き換え・開き直し・新しい会話を頼まない）',
+			false !== strpos( $t_p, "KIND='token'" ) && false !== strpos( $t_p, "<<'SHIP_MCP_KEY'\nX-Ship-MCP-Token: " . $t_tok . "\nAuthorization: Basic " . base64_encode( 'gate:pw' ) . "\nSHIP_MCP_KEY\n" ) && 1 === substr_count( $t_p, $t_tok )
+				&& false !== strpos( $t_p, 'sh "$HOME/.ship-mcp/ship-example.sh" connect claude' ) && false !== strpos( $t_p, 'この会話でツールを使うとき' ) && false === strpos( $t_p, '新しい会話にする・アプリを開き直す' )
+				&& false !== strpos( $t_p, 'require_escalated' ) && false !== strpos( $p_https, 'require_escalated' ) && false !== strpos( $t_p, 'Could not resolve host' ) && false !== strpos( $p_https, 'Could not resolve host' )
+				&& false !== strpos( $t_p, $oa::COPY_NG ) && false !== strpos( $p_https, $oa::COPY_NG ) && false !== strpos( $p_https, '" = "' . hash( 'sha256', $helper . "\n" ) . '" ]' ),
+			''
 		);
 
 		// --- IP ---

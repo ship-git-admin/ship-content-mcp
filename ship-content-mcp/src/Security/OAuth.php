@@ -438,6 +438,9 @@ final class OAuth {
 
 	public const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
+	/** AI に貼る文の1つ目で、AI が書き写したスクリプト（とトークンのファイル）が文と違ったときに出す文（0.9.33。シェルの二重引用符の中に置くので $ ` " \\ ! を使わない）。 */
+	public const COPY_NG = 'コマンドの写し間違いがあります（作ったファイルは消しました）。囲みの中を、1字も変えずに、もう一度そのまま実行してください';
+
 	/** 申し込みの番号の形（手元で作る乱数。英数字・-・_ の 32〜128 字）。 */
 	public static function valid_device_code( string $d ): bool {
 		return 1 === preg_match( '/^[A-Za-z0-9_-]{32,128}$/', $d );
@@ -647,8 +650,6 @@ final class OAuth {
 	public static function pm_prompt( string $name, string $url ): string {
 		$name = self::safe_name( $name );
 		$url  = self::safe_url( $url );
-		$http = self::is_http_url( $url );
-		$sh   = '"$HOME/.ship-mcp/' . $name . '.sh"';
 		$head = array(
 			'あなた（AI）が、次の WordPress のサイトにつないで、この会話のまま記事の下書きを作れる状態にしてください。私（制作担当者）は、パソコンやシステムに詳しくありません。あなたがコマンドでできることは、私に頼まずに最後まで進めてください。',
 			'- 名前：' . $name,
@@ -661,8 +662,67 @@ final class OAuth {
 			'ターミナル・設定ファイル・/mcp の操作・アプリの開き直し・新しい会話にすることは、私に頼まないでください。',
 			'',
 		);
-		$steps = self::agent_steps( $name, $url );
-		$use   = array(
+		return implode( "\n", array_merge( $head, self::sandbox_notes( $name ), array( '' ), self::agent_steps( $name, $url ), self::same_chat_notes( $name, $url, true ), self::troubleshooting( $url, true, $name ) ) );
+	}
+
+	/**
+	 * トークンで直接つなぐときの AI に貼る文（0.9.33）。招待コードの文と同じく、AI が手元の呼び出し（~/.ship-mcp/名前.sh）を作り、
+	 * アプリに登録して、その会話のまま記事を作れるところまで進める。トークン（と Basic 認証）は 1つ目のコマンドで鍵のファイルに書き、ほかに出さない。
+	 *
+	 * @param array<string,string> $headers 付けるヘッダー（X-Ship-MCP-Token と、あれば Authorization: Basic）
+	 */
+	public static function token_prompt( string $name, string $url, array $headers ): string {
+		$name = self::safe_name( $name );
+		$url  = self::safe_url( $url );
+		$head = array(
+			'あなた（AI）が、次の WordPress のサイトにつないで、この会話のまま記事の下書きを作れる状態にしてください。私（制作担当者）は、パソコンやシステムに詳しくありません。あなたがコマンドでできることは、私に頼まずに最後まで進めてください。',
+			'- 名前：' . $name,
+			'- 入口（MCP サーバー・streamable HTTP）：' . $url,
+			'',
+			'私に頼んでよいのは、このアプリが「このコマンドを実行してよいか」と聞いてきたときに、許可を押すことだけです。ターミナル・設定ファイル・/mcp の操作・アプリの開き直し・新しい会話にすることは、私に頼まないでください。',
+			'この文には、サイトにつなぐトークン（合鍵）が入っています。下の1つ目のコマンドの中だけで使い、ほかのファイルに書き出したり、画面や会話に表示したりしないでください。',
+			'',
+		);
+		return implode( "\n", array_merge( $head, self::sandbox_notes( $name ), array( '' ), self::token_steps( $name, $url, $headers ), self::same_chat_notes( $name, $url, false ), self::troubleshooting( $url, false, $name ) ) );
+	}
+
+	/**
+	 * アプリのサンドボックス（ネットワーク・作業フォルダの外への書き込みを止める）への対し方（0.9.33）。
+	 * Codex の初期の設定（workspace-write・ネットワークなし・on-request）では、どのコマンドもそのままでは止まるので、最初から外で実行する許可を求めさせる。
+	 *
+	 * @return list<string>
+	 */
+	public static function sandbox_notes( string $name ): array {
+		$name = self::safe_name( $name );
+		return array(
+			'■ アプリのサンドボックス（安全のための制限）について',
+			'- このあとのコマンド（1つ目・2つ目と、sh ~/.ship-mcp/' . $name . '.sh …）は、このサイトへのネットワークと、作業フォルダの外（~/.ship-mcp と、アプリの設定 ~/.claude.json・~/.codex/config.toml）への書き込みを使います。サンドボックスのあるアプリ（Codex など）では、どちらも止められていることが多いので、最初からサンドボックスの外で実行する許可を求めて実行してください（Codex なら sandbox_permissions を require_escalated にし、justification に「WordPress のサイトにつないで記事の下書きを作るため」と書く。Claude Code なら dangerouslyDisableSandbox）。許可の確認が出たら、私が押します。',
+			'- sh ~/.ship-mcp/' . $name . '.sh は記事を作るあいだ何度も使うので、許可を求めるときは、同じ形のコマンドをいつも許可できる形にしてください（Codex なら prefix_rule を ["sh", "~/.ship-mcp/' . $name . '.sh の絶対パス"] にし、コマンドもその絶対パスで書く。絶対パスは、1つ目のコマンドと同じ $HOME を展開したもの。分からなければ echo "$HOME" で確かめる）。',
+			'- 返事のファイル（~/.ship-mcp/' . $name . '-out の中）を sed・cat・python などで読むだけのコマンドは、サンドボックスの中で実行してください（読むことは止められていないので、許可は要りません）。私が押す回数を増やさないためです。',
+			'- サンドボックスの中で実行して「Could not resolve host」「HTTP 000」「サイトにつながりません」「Operation not permitted」「Read-only file system」などで止まったら、サイトやネットワークの故障ではありません。同じコマンドを、許可を求めてそのまま実行し直してください。私に設定ファイルの書き換え・アプリの開き直し・新しい会話を頼まないでください。',
+			'- アプリに許可を求める仕組みがない・使えないときだけ、私に、アプリの権限の切り替え（ネットワークと作業フォルダの外を使ってよい設定）を、画面のどこを押すか1つずつ案内してください。切り替えたら、同じコマンドを実行し直してください。',
+		);
+	}
+
+	/**
+	 * つないだ会話のまま、手元の呼び出しでツールを使う案内と、チャットだけのアプリの案内。
+	 *
+	 * @param bool $oauth true：招待コードの文、false：トークンの文
+	 * @return list<string>
+	 */
+	public static function same_chat_notes( string $name, string $url, bool $oauth ): array {
+		$name = self::safe_name( $name );
+		$url  = self::safe_url( $url );
+		$http = self::is_http_url( $url );
+		$sh   = '"$HOME/.ship-mcp/' . $name . '.sh"';
+		if ( ! $oauth ) {
+			$chat = '- この入口には、トークンのヘッダーが要るので、チャットだけのアプリではつなげません。私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。';
+		} elseif ( $http ) {
+			$chat = '- この入口は http なので、チャットだけのアプリではつなげません。私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。';
+		} else {
+			$chat = '- あなたからはつなげません。そのアプリに「コネクタ（リモート MCP サーバー）の追加」があれば、画面のどこを押すかを1つずつ私に案内し、上の入口の URL を入れてもらって、出た「接続の許可」の画面で招待コードを入れてもらってください。なければ、私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。';
+		}
+		return array(
 			'',
 			'■ この会話でツールを使うとき',
 			'- このサイトのツール（ship-content-…）が見えていれば、それを使ってください。',
@@ -675,13 +735,10 @@ final class OAuth {
 			'- 次の会話からは、2つ目で登録したツールがそのまま使えます（見えなければ、同じコマンドで呼ぶ）。',
 			'',
 			'■ コマンドを実行できないアプリ（チャットだけのアプリ）',
-			$http
-				? '- この入口は http なので、チャットだけのアプリではつなげません。私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。'
-				: '- あなたからはつなげません。そのアプリに「コネクタ（リモート MCP サーバー）の追加」があれば、画面のどこを押すかを1つずつ私に案内し、上の入口の URL を入れてもらって、出た「接続の許可」の画面で招待コードを入れてもらってください。なければ、私に「コマンドを実行できる AI（Claude Code・Codex など）に、この文を貼り直してください」と伝えてください。',
+			$chat,
 			'',
 			'つながったら、list-post-types を呼んで、使える投稿タイプと、このまま記事を作れることを短く伝えてください。記事を作るときは、list-post-types の返事の制作方針と手順に従ってください。',
 		);
-		return implode( "\n", array_merge( $head, $steps, $use, self::troubleshooting( $url, true, $name ) ) );
 	}
 
 	/** 接続の名前（ファイル名・コマンドに入るので、英数字と . _ - だけ）。 */
@@ -706,6 +763,7 @@ final class OAuth {
 		$name  = self::safe_name( $name );
 		$url   = self::safe_url( $url );
 		$sh    = '"$HOME/.ship-mcp/' . $name . '.sh"';
+		$hash  = hash( 'sha256', self::helper_script( $name, $url ) . "\n" );
 		$why   = 'あなたからは最後まで進められず、私に画面やターミナルの操作を頼むことになるため' . ( self::is_http_url( $url ) ? '。また、この URL は http なので、Claude Code は鍵の受け取りを送らず「Needs authentication」のまま終わります' : '' );
 		$step1 = array_merge(
 			array(
@@ -715,7 +773,7 @@ final class OAuth {
 			explode( "\n", self::helper_script( $name, $url ) ),
 			array(
 				'SHIP_MCP_END',
-				'chmod 700 ' . $sh . ' && sh ' . $sh . ' start',
+				'if [ "$(openssl dgst -sha256 < ' . $sh . ' | sed \'s/^.*= *//\')" = "' . $hash . '" ]; then chmod 700 ' . $sh . ' && sh ' . $sh . ' start; else rm -f ' . $sh . '; echo "' . self::COPY_NG . '"; fi',
 				'```',
 			)
 		);
@@ -723,17 +781,72 @@ final class OAuth {
 			array(
 				'■ コマンドを実行できるアプリ（Claude Code・Codex など）は、次の手順で、あなたがつなぎます。',
 				'- /mcp の認証（claude mcp login）・codex mcp add・codex mcp login のログインは使わないでください（' . $why . '）。',
-				'- コマンドは書き換えずに実行してください（Mac・Linux・Windows の Git Bash の例。sh がないときは、同じ流れを PowerShell で行う）。サンドボックスでネットワークや ~/.ship-mcp への書き込みが止められたら、アプリの許可を求めて実行し直してください（許可は私が押します）。',
+				'- コマンドは書き換えずに実行してください（Mac・Linux・Windows の Git Bash の例。sh がないときは、同じ流れを PowerShell で行う）。サンドボックスのあるアプリでは、上の「サンドボックスについて」のとおり、最初から外で実行する許可を求めてください。',
 				'- 鍵は ~/.ship-mcp/' . $name . '.key に置かれます（この PC の中だけ）。鍵の値は画面にも会話にも出さないでください（cat で表示しない・claude mcp get を使わない）。',
-				'- 1つ目（つなぐための小さなスクリプト ~/.ship-mcp/' . $name . '.sh を作り、ブラウザで「接続の許可」の画面を開く）。囲みの中を、そのまま1回で実行してください：',
+				'- 1つ目（つなぐための小さなスクリプト ~/.ship-mcp/' . $name . '.sh を作り、ブラウザで「接続の許可」の画面を開く）。囲みの中を、1字も変えずに、そのまま1回で実行してください。囲みの中には \\ と ` と ${ を使っていないので、JavaScript のテンプレート文字列などに入れて実行するときも、エスケープや置き換え（String.raw など）は要りません（最後に、写し間違いがないかを確かめます。「写し間違いがあります」と出たら、同じ囲みの中を、もう一度そのまま実行してください）：',
 			),
 			$step1,
 			array(
-				'- ブラウザが開いたら、私に「ブラウザの画面に招待コードを入れて『許可する』を押してください。押したら『許可した』と教えてください」と伝えてください。開かなければ、出た URL をそのまま私に見せて、開いてもらってください。',
+				'- ブラウザが開いたら、私に「ブラウザの画面に招待コードを入れて『許可する』を押してください。押したら『許可した』と教えてください」と伝えてください。開かなければ、出た URL をそのまま私に見せて、開いてもらってください。許可の画面は私が操作します。あなたがブラウザや画面操作の道具（Computer Use など）で、その画面を開いたり、見にいったり、押したりしないでください。',
 				'- 2つ目（私が「許可した」と言ったら実行。鍵を受け取って保存し、このアプリに登録して、つながったかを確かめる）。最後の claude は、Codex なら codex、そのほかのアプリなら other にします：',
 				'    sh ' . $sh . ' connect claude',
 				'- 「つながりました」と出たら、この会話のまま続けられます。「まだつながりません：…authorization_pending」なら、許可が済んでから2つ目をもう一度。「expired_token」「invalid_grant」「access_denied」なら1つ目からやり直します（招待コードは使用済みになるので新しいものが要ります。私が持っていなければ「管理者に送る文」を作ってください）。',
-				'- other のアプリ：次の会話から使えるように、そのアプリの MCP の設定に、上の入口の URL とヘッダー Authorization: Bearer 鍵（鍵は ~/.ship-mcp/' . $name . '.key の中身）を、鍵を画面に出さずに登録してもかまいません。',
+				'- other のアプリ：次の会話から使えるように、そのアプリの MCP の設定に、上の入口の URL と、~/.ship-mcp/' . $name . '.key の行（Authorization: Bearer …のヘッダー）を、鍵を画面に出さずに登録してもかまいません。',
+			)
+		);
+	}
+
+	/**
+	 * トークンで直接つなぐときの、コマンドを実行できる AI の手順（0.9.33）。ブラウザの許可はなく、1つ目でトークンを鍵のファイルに書き、2つ目で登録と確かめ。
+	 *
+	 * @param array<string,string> $headers
+	 * @return list<string>
+	 */
+	public static function token_steps( string $name, string $url, array $headers ): array {
+		$name  = self::safe_name( $name );
+		$url   = self::safe_url( $url );
+		$sh    = '"$HOME/.ship-mcp/' . $name . '.sh"';
+		$key   = '"$HOME/.ship-mcp/' . $name . '.key"';
+		$lines = array();
+		foreach ( $headers as $k => $v ) {
+			$k = (string) preg_replace( '/[^A-Za-z0-9-]/', '', (string) $k );
+			$v = (string) preg_replace( '/[\x00-\x1f\x7f]/', '', (string) $v );
+			if ( '' !== $k && '' !== $v ) {
+				$lines[] = $k . ': ' . $v;
+			}
+		}
+		$hash  = hash( 'sha256', self::helper_script( $name, $url, 'token' ) . "\n" . implode( "\n", $lines ) . "\n" );
+		$step1 = array_merge(
+			array(
+				'```sh',
+				'umask 077 && mkdir -p "$HOME/.ship-mcp" && chmod 700 "$HOME/.ship-mcp" && cat > ' . $sh . " <<'SHIP_MCP_END'",
+			),
+			explode( "\n", self::helper_script( $name, $url, 'token' ) ),
+			array(
+				'SHIP_MCP_END',
+				'chmod 700 ' . $sh . ' && cat > ' . $key . " <<'SHIP_MCP_KEY'",
+			),
+			$lines,
+			array(
+				'SHIP_MCP_KEY',
+				'chmod 600 ' . $key . ' && if [ "$(cat ' . $sh . ' ' . $key . ' | openssl dgst -sha256 | sed \'s/^.*= *//\')" = "' . $hash . '" ]; then echo "準備ができました。続けて2つ目のコマンドを実行してください"; else rm -f ' . $sh . ' ' . $key . '; echo "' . self::COPY_NG . '"; fi',
+				'```',
+			)
+		);
+		return array_merge(
+			array(
+				'■ コマンドを実行できるアプリ（Claude Code・Codex など）は、次の手順で、あなたがつなぎます。',
+				'- claude mcp add・codex mcp add で直接登録したり、設定ファイルを手で書き換えたりしないでください（2つ目のコマンドが、登録とつながったかの確かめまで行います）。',
+				'- コマンドは書き換えずに実行してください（Mac・Linux・Windows の Git Bash の例。sh がないときは、同じ流れを PowerShell で行う）。サンドボックスのあるアプリでは、上の「サンドボックスについて」のとおり、最初から外で実行する許可を求めてください。',
+				'- トークンは ~/.ship-mcp/' . $name . '.key に置かれます（この PC の中だけ）。中身を画面にも会話にも出さないでください（cat で表示しない・claude mcp get を使わない）。',
+				'- 1つ目（つなぐための小さなスクリプト ~/.ship-mcp/' . $name . '.sh と、トークンのファイルを作る）。囲みの中を、1字も変えずに、そのまま1回で実行してください。囲みの中には \\ と ` と ${ を使っていないので、JavaScript のテンプレート文字列などに入れて実行するときも、エスケープや置き換え（String.raw など）は要りません（最後に、写し間違いがないかを確かめます。「写し間違いがあります」と出たら、同じ囲みの中を、もう一度そのまま実行してください）：',
+			),
+			$step1,
+			array(
+				'- 2つ目（1つ目で「準備ができました」と出たら続けて実行。このアプリに登録して、つながったかを確かめる）。最後の claude は、Codex なら codex、そのほかのアプリなら other にします：',
+				'    sh ' . $sh . ' connect claude',
+				'- 「つながりました」と出たら、この会話のまま続けられます。',
+				'- other のアプリ：次の会話から使えるように、そのアプリの MCP の設定に、上の入口の URL と、~/.ship-mcp/' . $name . '.key の各行（ヘッダー）を、値を画面に出さずに登録してもかまいません。',
 			)
 		);
 	}
@@ -744,87 +857,110 @@ final class OAuth {
 	 *   connect claude|codex|other：鍵を受け取って保存し、アプリに登録し、list-post-types でつながったかを確かめる
 	 *   ツール名 [引数の JSON のファイル]：MCP のツールを呼ぶ（セッションは使い回し、切れていたら初期化し直す）
 	 * 鍵は画面に出さない。Codex には設定ファイル（config.toml）の http_headers で登録する（codex mcp add はログインを始めて待ったままになるため）。
-	 * rm の対象は ${…:?} の形にする（変数が空のときに消す先が広がらないように。AI のアプリの安全の確かめにも止められない）。
+	 * スクリプトには \ ・ ` ・ ${ を使わない（0.9.33。Codex はコマンドを JavaScript の文字列に入れて実行し、AI がこの3つを書き換えるときに写し間違えたため）。rm の対象は、上で決まった値を入れた変数だけにする。
+	 * 0.9.33：鍵のファイルは「ヘッダー: 値」の行（招待コードは Authorization: Bearer …、トークンは X-Ship-MCP-Token: … と、あれば Authorization: Basic …）。
+	 * curl は -H @鍵のファイル で読み、Claude Code・Codex には行ごとのヘッダーで登録する。トークン（kind=token）は 1つ目のコマンドが鍵のファイルを書くので、connect は受け取りをしない。
+	 * サンドボックスでネットワークが止められたときは、そのことと、外で実行する許可を求めてやり直すことを出す。
+	 *
+	 * @param string $kind oauth（招待コード）か token
 	 */
-	public static function helper_script( string $name, string $url ): string {
+	public static function helper_script( string $name, string $url, string $kind = 'oauth' ): string {
 		$name = self::safe_name( $name );
 		$url  = self::safe_url( $url );
+		$kind = 'token' === $kind ? 'token' : 'oauth';
 		$base = (string) preg_replace( '#/mcp/?$#', '', $url ) . '/oauth';
 		$tpl  = <<<'SHIP_HELPER_TPL'
 #!/bin/sh
 # Ship Content MCP の手元の呼び出し（__N__）。sh このファイル start ／ connect claude|codex|other ／ tools ／ ツール名 [引数の JSON のファイル]
 # 鍵（~/.ship-mcp/__N__.key）は、この PC の中だけで使い、画面・会話に出さない。
-N='__N__'; U='__U__'; B='__B__'
-H="$HOME/.ship-mcp"; K="$H/$N.key"; P="$H/$N.pending"; O="$H/$N-out"; umask 077; mkdir -p "$O"
+# AI がそのまま書き写せるよう、バックスラッシュ・バッククォート・ドル記号と波かっこの組み合わせを使わない。
+N='__N__'; U='__U__'; B='__B__'; KIND='__K__'
+H="$HOME/.ship-mcp"; K="$H/$N.key"; P="$H/$N.pending"; O="$H/$N-out"; umask 077
+NET="サイトにつながりません（名前が引けない・時間切れ）。アプリのサンドボックスでネットワークが止められているなら、サイトの故障ではありません。サンドボックスの外で実行する許可を求めて、同じコマンドをもう一度実行してください。そうでなければ、ネットワークと URL を確かめてください"
+mkdir -p "$O" || { echo "~/.ship-mcp に書けません（Operation not permitted など）。アプリのサンドボックスで止められているなら、サンドボックスの外で実行する許可を求めて、同じコマンドをもう一度実行してください"; exit 1; }
 if [ "$1" = start ]; then
-  V=$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n'); D=$(openssl rand -hex 24)
+  V=$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=[:space:]'); D=$(openssl rand -hex 24)
   C=$(printf %s "$V" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
-  printf '%s %s\n' "$D" "$V" > "$P"; L="$B/approve?r=$D.$C"; echo "$L"
+  echo "$D $V" > "$P"; L="$B/approve?r=$D.$C"; echo "$L"
   (open "$L" || xdg-open "$L" || start "$L") >/dev/null 2>&1; exit 0
 fi
 if [ "$1" = connect ]; then
-  [ -f "$P" ] || { echo "準備ができていません。1つ目のコマンドからやり直してください"; exit 1; }
-  read D V < "$P"; i=0
-  while :; do
-    R=$(curl -sS -X POST "$B/token" --data-urlencode 'grant_type=__G__' --data-urlencode "device_code=$D" --data-urlencode "code_verifier=$V")
-    case "$R" in *authorization_pending*) i=$((i+1)); if [ $i -lt 20 ]; then sleep 4; continue; fi ;; esac
-    break
-  done
-  A=$(printf %s "$R" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
-  if [ -z "$A" ]; then
-    E=$(printf %s "$R" | perl -MJSON::PP -e 'local $/; my $e = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; print join(" ", grep { defined && length } $e->{error}, $e->{error_description});' 2>/dev/null)
-    echo "まだつながりません：${E:-$(printf %s "$R" | sed 's/"[a-z_]*token":"[^"]*"//g' | head -c 500)}"; exit 1
+  APP=$2
+  if [ "$KIND" = oauth ] && [ -f "$P" ] && { [ ! -s "$K" ] || [ "$P" -nt "$K" ]; }; then
+    read D V < "$P"; i=0
+    while :; do
+      R=$(curl -sS -X POST "$B/token" --data-urlencode 'grant_type=__G__' --data-urlencode "device_code=$D" --data-urlencode "code_verifier=$V")
+      case "$R" in *authorization_pending*) i=$((i+1)); if [ $i -lt 20 ]; then sleep 4; continue; fi ;; esac
+      break
+    done
+    [ -n "$R" ] || { echo "$NET"; exit 1; }
+    A=$(printf %s "$R" | sed -n 's/.*"access_token": *"//p' | sed 's/".*//')
+    if [ -z "$A" ]; then
+      E=$(printf %s "$R" | perl -MJSON::PP -e 'local $/; my $e = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; print join(" ", grep { defined && length } $e->{error}, $e->{error_description});' 2>/dev/null)
+      [ -n "$E" ] || E=$(printf %s "$R" | sed 's/"[a-z_]*token":"[^"]*"//g' | head -c 500)
+      echo "まだつながりません：$E"; exit 1
+    fi
+    echo "Authorization: Bearer $A" > "$K" || exit 1
   fi
-  printf '%s\n' "$A" > "$K"; rm -f "${P:?}" "${H:?}/${N:?}.sid"
-  if [ "$2" = claude ]; then
+  [ -s "$K" ] || { echo "準備ができていません。1つ目のコマンドからやり直してください"; exit 1; }
+  rm -f "$P" "$H/$N.sid"
+  if [ "$APP" = claude ]; then
     CL=$(command -v claude || printf %s "$CLAUDE_CODE_EXECPATH")
-    if [ -n "$CL" ]; then "$CL" mcp remove "$N" -s user >/dev/null 2>&1; "$CL" mcp add --transport http --scope user "$N" "$U" --header "Authorization: Bearer $A" >/dev/null 2>&1 && echo "Claude Code に登録しました（次の会話からは、ツールがそのまま使えます）"; fi
+    if [ -n "$CL" ]; then
+      set --; while IFS= read -r l; do [ -n "$l" ] && set -- "$@" --header "$l"; done < "$K"
+      "$CL" mcp remove "$N" -s user >/dev/null 2>&1
+      if "$CL" mcp add --transport http --scope user "$N" "$U" "$@" >/dev/null 2>&1; then echo "Claude Code に登録しました（次の会話からは、ツールがそのまま使えます）"; else echo "Claude Code への登録ができませんでした（サンドボックスで ~/.claude.json に書けないなら、外で実行する許可を求めて、同じコマンドをもう一度）。この会話は、このまま使えます"; fi
+    fi
   fi
-  if [ "$2" = codex ]; then
-    X="${CODEX_HOME:-$HOME/.codex}/config.toml"; mkdir -p "$(dirname "$X")"; touch "$X"
-    awk -v h="[mcp_servers.$N" '{ t = $0; sub(/^[ \t]+/, "", t) } t ~ /^\[/ { s = (index(t, h "]") == 1 || index(t, h ".") == 1) } !s' "$X" > "$X.ship" && cat "$X.ship" > "$X"; rm -f "${X:?}.ship"
-    printf '\n[mcp_servers.%s]\nurl = "%s"\nhttp_headers = { "Authorization" = "Bearer %s" }\n' "$N" "$U" "$A" >> "$X" && echo "Codex に登録しました（次の会話からは、ツールがそのまま使えます）"
+  if [ "$APP" = codex ]; then
+    X="$HOME/.codex/config.toml"; if [ -n "$CODEX_HOME" ]; then X="$CODEX_HOME/config.toml"; fi
+    J=$(awk 'BEGIN { q = sprintf("%c", 34) } { i = index($0, ": "); if (i > 1) printf "%s%s%s%s = %s%s%s", (n++ ? ", " : ""), q, substr($0, 1, i - 1), q, q, substr($0, i + 2), q }' "$K")
+    if mkdir -p "$(dirname "$X")" 2>/dev/null && touch "$X" 2>/dev/null && awk -v h="[mcp_servers.$N" 'BEGIN { tb = sprintf("%c", 9) } { t = $0; while (substr(t, 1, 1) == " " || substr(t, 1, 1) == tb) t = substr(t, 2) } substr(t, 1, 1) == "[" { s = (index(t, h "]") == 1 || index(t, h ".") == 1) } !s' "$X" > "$X.ship" && cat "$X.ship" > "$X" && { echo; echo "[mcp_servers.$N]"; printf 'url = "%s"' "$U"; echo; printf 'http_headers = { %s }' "$J"; echo; } >> "$X"; then echo "Codex に登録しました（次の会話からは、ツールがそのまま使えます）"; else echo "Codex の設定（$X）に書けませんでした（サンドボックスで止められているなら、外で実行する許可を求めて、同じコマンドをもう一度）。この会話は、このまま使えます"; fi
+    rm -f "$X.ship"
   fi
   set -- check
 fi
-T=${1#ship-content-}
-if [ -z "$T" ]; then echo "使い方：sh \"$0\" ツール名 [引数の JSON のファイル]（例：sh \"$0\" list-post-types。ツールと引数の一覧：sh \"$0\" tools）"; exit 1; fi
+T=$(printf %s "$1" | sed 's/^ship-content-//')
+if [ -z "$T" ]; then echo "使い方：sh '$0' ツール名 [引数の JSON のファイル]（例：sh '$0' list-post-types。ツールと引数の一覧：sh '$0' tools）"; exit 1; fi
 if [ ! -s "$K" ]; then echo "まだつながっていません。1つ目のコマンドからやり直してください"; exit 1; fi
-A=$(cat "$K"); M=$T; [ "$T" = check ] && M=list-post-types
-Q="$O/.request.$$"; S="$O/.headers.$$"; W="$O/$M.raw"; F="$O/$M.json"; trap 'rm -f "${Q:?}" "${S:?}"' EXIT
+M=$T; [ "$T" = check ] && M=list-post-types
+Q="$O/.request.$$"; S="$O/.headers.$$"; W="$O/$M.raw"; F="$O/$M.json"; trap 'rm -f "$Q" "$S"' EXIT; : > "$W"
 if [ "$T" = tools ]; then printf '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' > "$Q"; else
 { printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ship-content-%s","arguments":' "$M"
   if [ -z "$2" ]; then printf '{}'; elif [ "$2" = - ]; then cat; elif [ -f "$2" ]; then cat "$2"; else printf '%s' "$2"; fi
   printf '}}'; } > "$Q"; fi
-c() { curl -sS -o "$W" -D "$S" -w '%{http_code}' -X POST "$U" -H "Authorization: Bearer $A" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$@"; }
+c() { curl -sS -o "$W" -D "$S" -w '%{http_code}' -X POST "$U" -H @"$K" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$@"; }
 I=$(cat "$H/$N.sid" 2>/dev/null); Z=
 [ -n "$I" ] && Z=$(c -H "Mcp-Session-Id: $I" --data-binary @"$Q")
 if [ -z "$I" ] || [ "$Z" = 404 ] || [ "$Z" = 400 ]; then
   Z=$(c --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ship-mcp-sh","version":"1"}}}')
-  I=$(tr -d '\r' < "$S" | sed -n 's/^[Mm][Cc][Pp]-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]-[Ii][Dd]: *//p')
+  I=$(sed -n 's/[[:cntrl:]]*$//; s/^[Mm][Cc][Pp]-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]-[Ii][Dd]: *//p' "$S")
   if [ "$Z" = 200 ] && [ -n "$I" ]; then
-    printf '%s\n' "$I" > "$H/$N.sid"
+    echo "$I" > "$H/$N.sid"
     c -H "Mcp-Session-Id: $I" --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' >/dev/null
     Z=$(c -H "Mcp-Session-Id: $I" --data-binary @"$Q")
   fi
 fi
-perl -MJSON::PP -e 'local $/; my $raw = <STDIN>; my $o = JSON::PP->new->utf8->canonical->pretty; my $r = eval { JSON::PP->new->utf8->decode($raw) }; if (ref $r ne "HASH") { print $raw; exit 0 } my $x = exists $r->{error} ? { error => $r->{error} } : exists $r->{result} ? $r->{result} : $r; if (ref $x eq "HASH" && ref $x->{content} eq "ARRAY" && defined $x->{content}[0]{text}) { my $t = $x->{content}[0]{text}; my $i = eval { JSON::PP->new->decode($t) }; if (ref $i) { $x = $i } else { binmode STDOUT, ":utf8"; print $t, "\n"; exit 0 } } print $o->encode($x);' < "$W" > "$F" 2>/dev/null || cp "$W" "$F"
+perl -MJSON::PP -e 'local $/; my $raw = <STDIN>; my $o = JSON::PP->new->utf8->canonical->pretty; my $r = eval { JSON::PP->new->utf8->decode($raw) }; if (ref $r ne "HASH") { print $raw; exit 0 } my $x = exists $r->{error} ? { error => $r->{error} } : exists $r->{result} ? $r->{result} : $r; if (ref $x eq "HASH" && ref $x->{content} eq "ARRAY" && defined $x->{content}[0]{text}) { my $t = $x->{content}[0]{text}; my $i = eval { JSON::PP->new->decode($t) }; if (ref $i) { $x = $i } else { binmode STDOUT, ":utf8"; print $t, chr(10); exit 0 } } print $o->encode($x);' < "$W" > "$F" 2>/dev/null || cp "$W" "$F"
 case "$Z" in
   200) ;;
-  401) echo "鍵が使えません（接続の期限が切れた・管理者が止めた）。新しい招待コードで、1つ目のコマンドからつなぎ直してください"; exit 1 ;;
-  000|'') echo "サイトにつながりません（ネットワークと URL を確かめてください）"; exit 1 ;;
+  401) if grep -qi '^www-authenticate: *basic' "$S"; then echo "サイトの確認用の ID とパスワード（Basic 認証）で断られました（管理者の設定。この文の値が違う・古い、または AI が呼ぶ道の例外がない）"
+       elif [ "$KIND" = token ]; then echo "トークンが使えません（管理者が止めた・違う）。管理者に、新しい「AI に貼る文」を頼んでください"
+       else echo "鍵が使えません（接続の期限が切れた・管理者が止めた）。新しい招待コードで、1つ目のコマンドからつなぎ直してください"; fi; exit 1 ;;
+  000|'') echo "$NET"; exit 1 ;;
   *) echo "サイトの返事が HTTP $Z でした："; head -c 3000 "$F"; echo; exit 1 ;;
 esac
 if [ "$T" = check ]; then
   L=$(perl -Mutf8 -MJSON::PP -e 'local $/; my $d = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; print join("、", map { "$_->{label}（$_->{name}）" } @{ ($d->{data} || {})->{post_types} || [] });' < "$F" 2>/dev/null)
-  echo "つながりました。この会話のまま使えます（ツールは sh \"$0\" ツール名 で呼べます。引数の名前は sh \"$0\" tools）。使える投稿タイプ：${L:-（$F を見てください）}"; exit 0
+  [ -n "$L" ] || L="（$F を見てください）"
+  echo "つながりました。この会話のまま使えます（ツールは sh '$0' ツール名 で呼べます。引数の名前は sh '$0' tools）。使える投稿タイプ：$L"; exit 0
 fi
 if [ "$T" = tools ]; then
-  perl -Mutf8 -MJSON::PP -e 'local $/; my $d = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; for my $t (@{ $d->{tools} || [] }) { my $s = $t->{inputSchema} || {}; my %r = map { $_ => 1 } @{ $s->{required} || [] }; my @a = map { my $p = $s->{properties}{$_} || {}; $_ . "（" . ( ref $p->{type} ? join("|", @{ $p->{type} }) : ( $p->{type} || "?" ) ) . ( $r{$_} ? "・必須" : "" ) . "）" } sort keys %{ $s->{properties} || {} }; ( my $n = $t->{name} ) =~ s/^ship-content-//; print "$n：", ( @a ? join("、", @a) : "引数なし" ), "\n"; }' < "$F" 2>/dev/null
+  perl -Mutf8 -MJSON::PP -e 'local $/; my $d = eval { JSON::PP->new->utf8->decode(<STDIN>) } || {}; binmode STDOUT, ":utf8"; for my $t (@{ $d->{tools} || [] }) { my $s = $t->{inputSchema} || {}; my %r = map { $_ => 1 } @{ $s->{required} || [] }; my @a = map { my $p = $s->{properties}{$_} || {}; $_ . "（" . ( ref $p->{type} ? join("|", @{ $p->{type} }) : ( $p->{type} || "?" ) ) . ( $r{$_} ? "・必須" : "" ) . "）" } sort keys %{ $s->{properties} || {} }; ( my $n = $t->{name} ) =~ s/^ship-content-//; print "$n：", ( @a ? join("、", @a) : "引数なし" ), chr(10); }' < "$F" 2>/dev/null
   echo "（引数のくわしい形と説明：$F）"; exit 0
 fi
 Y=$(wc -c < "$F" | tr -d ' ')
-if [ "$Y" -le 30000 ]; then cat "$F"; else echo "返事が長いので、ファイルに保存しました：$F（$Y バイト）。少しずつ読んでください（例：sed -n '1,400p' \"$F\"）"; fi
+if [ "$Y" -le 30000 ]; then cat "$F"; else echo "返事が長いので、ファイルに保存しました。少しずつ読んでください（例として sed -n 1,400p で頭から400行）。ファイル：$F（$Y バイト）"; fi
 SHIP_HELPER_TPL;
 		return strtr(
 			$tpl,
@@ -832,6 +968,7 @@ SHIP_HELPER_TPL;
 				'__N__' => $name,
 				'__U__' => $url,
 				'__B__' => $base,
+				'__K__' => $kind,
 				'__G__' => self::DEVICE_GRANT,
 			)
 		);
@@ -854,7 +991,7 @@ SHIP_HELPER_TPL;
 			$lines[] = '   - 200：サイトの準備はできている（2. へ）';
 			$lines[] = '   - 401 で WWW-Authenticate が Basic：管理者の設定（サーバーの Basic 認証に、AI が呼ぶ道の例外がない）';
 			$lines[] = '   - 404：管理者の設定（MCP か「ブラウザで許可してつなぐ」が止まっている、またはプラグインが入っていない）';
-			$lines[] = '   - つながらない（名前が引けない・時間切れ）：まず制作担当者のネットワークと URL の写し間違い。ほかのサイトは開けるのに、ここだけ開けないなら管理者';
+			$lines[] = '   - つながらない（名前が引けない・時間切れ・HTTP 000）：まずアプリのサンドボックス（上の「サンドボックスについて」のとおり、外で実行する許可を求めてやり直す）。外で実行しても同じなら、制作担当者のネットワークと URL の写し間違い。ほかのサイトは開けるのに、ここだけ開けないなら管理者';
 			$lines[] = '2. ブラウザの「接続の許可」の画面に出た言葉で見分ける（制作担当者に聞く）。';
 			$lines[] = '   - 「招待コードが違います」「間違いが続いた」：制作担当者（届いたコードをそのまま貼り直す。続けて間違えたら15分待つ）';
 			$lines[] = '   - 「使用済み」「期限が切れています」「止められています」「このユーザーは、いま MCP を使えません」「ブラウザで許可する接続を使っていません」：管理者（新しい招待コード・設定）';
@@ -864,14 +1001,15 @@ SHIP_HELPER_TPL;
 			$lines[] = '   - Claude Code が「Needs authentication」のまま、または「Refusing to send credentials to non-https token endpoint」：/mcp の認証（OAuth のログイン）でつなごうとしている。' . ( self::is_http_url( $url ) ? 'URL が http なので、Claude Code の OAuth のログインは使えない（Claude Code の決まり。サイトの誤りではない）。' : '' ) . '上の「コマンドを実行できるアプリ」の2つのコマンドの手順でつなぐ（文に手順がなければ、管理者に新しい「AI に貼る文」を頼む）';
 			$lines[] = '4. 前は使えていたのに、ツールが見えなくなった・「認証が必要（Needs authentication・401・MCP-002）」で断られるようになった：接続が切れている（許可の期限切れ・管理者が止めた・アプリがトークンを延長できなかった）。つなぎ直す（あなたが上の1つ目・2つ目のコマンドをやり直す。' . ( '' === $sh ? '' : $sh . ' ツール名 が「鍵が使えません」と言ったときも同じ。' ) . 'ほかのアプリで OAuth のログインでつないでいるなら、そのアプリの手順でログインし直す）。許可の画面では新しい招待コードが要るので、制作担当者が持っていなければ「管理者に送る文」で新しい招待コードを頼む。';
 		} else {
-			$lines[] = '1. あなたがコマンド（curl など）で、上の URL に上のヘッダーを付けて POST し（本文は {"jsonrpc":"2.0","id":1,"method":"ping"}、Content-Type と Accept は application/json）、HTTP の状態と返事を見る。ヘッダーの値は画面に出さない。';
-			$lines[] = '   - 200：サイトの準備はできている（2. へ）';
-			$lines[] = '   - 401 で WWW-Authenticate が Basic：管理者（Basic 認証の値が違う、または入っていない）';
-			$lines[] = '   - 401 で MCP-002：管理者（トークンが止められた・違う。制作担当者が文を書き換えていないなら、新しいトークンが要る）';
-			$lines[] = '   - 404 か 503（MCP-001）：管理者の設定（MCP が止まっている、プラグインがない、URL が違う）';
-			$lines[] = '   - つながらない（名前が引けない・時間切れ）：まず制作担当者のネットワークと URL の写し間違い。ほかのサイトは開けるのに、ここだけ開けないなら管理者';
-			$lines[] = '2. 状態は 200 なのにツールが見えない：制作担当者（新しい会話にする・アプリを開き直す）。';
-			$lines[] = '3. 前は使えていたのに、ツールが見えなくなった・401 で断られるようになった：1. で確かめる。401 で MCP-002 なら、トークンが止められている（管理者。「管理者に送る文」で新しいトークンを頼む）。';
+			$check   = '' === $sh ? 'あなたがコマンド（curl など）で、上の URL に上のヘッダーを付けて POST し（本文は {"jsonrpc":"2.0","id":1,"method":"ping"}、Content-Type と Accept は application/json）、HTTP の状態と返事を見る。ヘッダーの値は画面に出さない' : 'あなたが ' . $sh . ' check を（サンドボックスの外で）実行し、出た言葉を見る';
+			$lines[] = '1. ' . $check . '。';
+			$lines[] = '   - 「つながりました」（200）：サイトの準備はできている（2. へ）';
+			$lines[] = '   - 「ID とパスワード（Basic 認証）で断られました」（401 で WWW-Authenticate が Basic）：管理者（Basic 認証の値が違う、または入っていない）';
+			$lines[] = '   - 「トークンが使えません」（401 で MCP-002）：管理者（トークンが止められた・違う。制作担当者が文を書き換えていないなら、新しい「AI に貼る文」が要る）';
+			$lines[] = '   - HTTP 404 か 503（MCP-001）：管理者の設定（MCP が止まっている、プラグインがない、URL が違う）';
+			$lines[] = '   - 「サイトにつながりません」（名前が引けない・時間切れ・HTTP 000）：まずアプリのサンドボックス（上の「サンドボックスについて」のとおり、外で実行する許可を求めてやり直す）。外で実行しても同じなら、制作担当者のネットワークと URL の写し間違い。ほかのサイトは開けるのに、ここだけ開けないなら管理者';
+			$lines[] = '2. 「つながりました」と出たのに、このサイトのツール（ship-content-…）が見えない：ふつうのこと（会話の途中で登録したツールは、その会話には出ないアプリが多い）。' . ( '' === $sh ? '新しい会話で使う。' : '上の「この会話でツールを使うとき」のとおり、' . $sh . ' ツール名 で呼んで続ける。制作担当者に新しい会話・アプリの開き直しを頼まない。' );
+			$lines[] = '3. 前は使えていたのに、ツールが見えなくなった・401 で断られるようになった：1. で確かめる。「トークンが使えません」なら、トークンが止められている（管理者。「管理者に送る文」で新しい「AI に貼る文」を頼む）。';
 		}
 		$lines[] = ( $oauth ? '5' : '4' ) . '. ツールの返事が ok:false のときは、error.who_fixes（admin＝管理者・requester＝制作担当者・ai＝あなた）と error.next_step に従う。';
 		$lines[] = '';

@@ -371,7 +371,7 @@ final class SettingsPage {
 			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者はブラウザの「接続の許可」の画面に入れます（AI には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
 			echo '<p><strong>接続の期限：</strong>' . ( OAuth::GRANT_UNLIMITED === (int) $result['grant_days'] ? '無期限（一覧で「止める」を押すか、公開の前に片付けるまで使えます）。' : '制作担当者が許可した日から ' . esc_html( OAuth::grant_label( (int) $result['grant_days'] ) ) . '。切れたら、新しい招待コードを発行して送ります。' ) . '</p>';
 			echo '<p class="description" style="margin-top:12px">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI が自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
-			echo '<p class="description">Claude Code・Codex など、コマンドを実行できる AI は、文の手順で、ブラウザの許可の画面を開くところから、鍵の受け取り・登録・つながったかの確かめまでを自分で行い、その会話のまま記事を作れます（制作担当者は、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです。/mcp・ターミナル・新しい会話は要りません）。' . ( OAuth::is_http_url( (string) $result['url'] ) ? 'この入口は http なので、Claude のアプリのコネクタ（チャット・Web 版）にはつなげません。' : '' ) . '</p>';
+			echo '<p class="description">Claude Code・Codex など、コマンドを実行できる AI は、文の手順で、ブラウザの許可の画面を開くところから、鍵の受け取り・登録・つながったかの確かめまでを自分で行い、その会話のまま記事を作れます（制作担当者は、AI のアプリが「このコマンドを実行してよいか」と聞いたら許可を押し、開いた画面に招待コードを入れて「許可する」を押し、AI に「許可した」と伝えるだけです。/mcp・ターミナル・設定ファイル・新しい会話は要りません。Codex など、ネットワークを止める制限（サンドボックス）のあるアプリでも、AI が外で実行する許可を求めます）。' . ( OAuth::is_http_url( (string) $result['url'] ) ? 'この入口は http なので、Claude のアプリのコネクタ（チャット・Web 版）にはつなげません。' : '' ) . '</p>';
 			echo '</div>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';
@@ -451,6 +451,7 @@ final class SettingsPage {
 				echo '<button type="button" class="button" onclick="var t=document.getElementById(\'' . esc_attr( $id ) . '\');t.select();if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand(\'copy\');}this.textContent=\'コピーしました\';">コピー</button>';
 			};
 			$copy( 'scm-t-prompt', 'AI に貼る文（Claude Code・Codex など）：これを制作担当者に送り、制作担当者は自分の AI にそのまま貼るだけです', $cmd['prompt'], 14 );
+			echo '<p class="description">コマンドを実行できる AI は、文の手順で、トークンをこのパソコンのファイルに置き、アプリに登録して、つながったかを確かめ、その会話のまま記事を作れます（制作担当者は、AI のアプリが「このコマンドを実行してよいか」と聞いたら許可を押すだけです。ターミナル・設定ファイル・新しい会話は要りません）。文にはトークンが入っているので、招待コードの方式より慎重に渡してください。</p>';
 			if ( DesktopExtension::available() ) {
 				echo '<p style="margin:14px 0 4px"><strong>Claude デスクトップアプリ（チャット）を使う制作担当者</strong>：このサイト用の拡張機能のファイルと、下のトークンを送ります。制作担当者はファイルを開いて、トークンを貼ります（ファイルにトークンは入っていません）。</p>';
 				echo DesktopExtension::form( $result['url'], $result['basic'], '拡張機能（' . $result['name'] . '.mcpb）をダウンロード' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- form() でエスケープ済み
@@ -461,7 +462,7 @@ final class SettingsPage {
 			$copy( 'scm-t-codex', 'Codex：ターミナルで実行（~/.codex/config.toml に足します）', $cmd['codex'], 6 );
 			$copy( 'scm-t-json', 'ほかの AI（mcpServers の形の設定。Cursor など）', $cmd['json'], 9 );
 			echo '</details>';
-			echo '<p class="description" style="margin-top:12px">デモサイトからコピーしたサイトで使うときは、上の文の名前と URL を、そのサイトのものに変えるだけです（トークンは同じ）。制作担当者が AI に「同じトークンで、この URL の MCP をもう1つ足して」と頼んでもかまいません。</p>';
+			echo '<p class="description" style="margin-top:12px">デモサイトからコピーしたサイトでも、このトークンは使えます（同じデータのため）。そのサイト用の「AI に貼る文」は、そのサイトの管理画面でトークンを発行し直して作るのが確実です（文の中の URL は何か所もあるため、手で書き換えない）。</p>';
 			echo '</div>';
 		}
 
