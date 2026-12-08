@@ -21,11 +21,15 @@
 ## 3. 招待コードを発行して制作担当者に渡す（ブラウザで許可する接続・おすすめ）
 
 1. 「設定 → Ship Content MCP → 接続」の「招待コードを発行する」で、ユーザー（ふつうは MCP 用のユーザー）・制作担当者の名前・入口の URL（https があれば https）を入れて発行する。
-2. 出てきた2つを制作担当者に送る：**① AI に貼る文**（秘密なし。制作担当者は自分の AI に貼る）と、**② 招待コード**（制作担当者はブラウザの「接続の許可」の画面に入れる。AI には貼らない）。招待コードはこの1回だけ表示される。
-3. 制作担当者の AI がブラウザを開き、制作担当者が招待コードを入れて「許可する」を押すと、一覧に「ブラウザで許可した接続」（AI の名前・期限）として出る。止めるときは「止める」。
+2. 出てきた3つを制作担当者に送る：**① AI に貼る文**（秘密なし。つなぎ方A：制作担当者は自分の AI に貼る）、**② 招待コード**（制作担当者はブラウザの「接続の許可」の画面に入れる。AI には貼らない）、**③ 入口の URL**（秘密なし。つなぎ方B：制作担当者は AI のアプリの設定の画面に登録する）。招待コードはこの1回だけ表示される。
+3. 制作担当者の AI（またはアプリ）がブラウザを開き、制作担当者が招待コードを入れて「許可する」を押すと、一覧に「ブラウザで許可した接続」（AI の名前・期限）として出る。止めるときは「止める」。
 
 - 招待コードは1回だけ・初期 7日。許可した接続の期限は、招待コードを発行するときに選ぶ（1週間・1か月・3か月・6か月・1年・無期限。初期 90日で、基本設定で変えられる。無期限は「止める」か公開前の片付けまで使える。WP-CLI は `--grant-days=<日>` か `--grant-days=unlimited`。切れたら新しい招待コードで許可し直す）。制作担当者1人のパソコン1台ごとに1つ発行する。
-- 戻り先が https の AI（Claude の Web 版・デスクトップのコネクタなど、AI の会社のサーバーからつなぐもの）は、基本設定の「Web 版の AI からの接続も許す」をオンにしたときだけ。
+- つなぎ方B（アプリの設定の画面に入口の URL を登録する、それぞれのアプリの標準のつなぎ方）：
+  - Claude のアプリ（デスクトップのチャット・Web 版）のカスタムコネクタ：「Customize → Connectors → + Add → Add custom connector」。Anthropic のサーバーからつなぐので、入口が https で、基本設定の「Web 版の AI からの接続も許す」がオンのときだけ（http の入口では Claude Code で「AI に貼る文」を使う）。
+  - Codex（ChatGPT のデスクトップアプリ・CLI・IDE。設定は共通）：「Settings → MCP servers → Add server」で Streamable HTTP・URL → Save → Restart → Authenticate（CLI は `codex mcp add 名前 --url URL`）。戻り先は 127.0.0.1。http の入口でもつながる（0.9.34 で確かめた）。
+  - Antigravity（アプリ・IDE・CLI）：`~/.gemini/config/mcp_config.json` の `mcpServers` に `"serverUrl": "URL"` を足し（Antigravity の AI に頼める。CLI は `agy mcp add 名前 URL`）、MCP Servers の「Authenticate」→ 許可 → Antigravity のページに出たコードを「Enter authorization code」に貼る。戻り先 `https://antigravity.google/oauth-callback` は、コードを画面に出すだけのページなので、「Web 版の AI」がオフでも受け付ける（0.9.34 から。それより前は登録で断られる）。http の入口でもつながる（Antigravity CLI 1.5 で確かめた）。
+- 戻り先が https の AI（Claude の Web 版・デスクトップのコネクタなど、AI の会社のサーバーからつなぐもの）は、基本設定の「Web 版の AI からの接続も許す」をオンにしたときだけ（Antigravity の戻り先は除く）。
 - WP-CLI でも発行できる：`wp ship-content-mcp keys invite --for-user=<ID か new> --label='山田' [--entry-url=https://…/wp-json/ship-content/mcp]`。
 - WordPress がドメインの直下にあること（`/.well-known/` をこのプラグインが返すため）。
 

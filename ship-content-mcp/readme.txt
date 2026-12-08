@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.33
+Stable tag: 0.9.34
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、写真の登録（アップロード用 URL・分割転送・URL からの取り込み）のツールがあります。
 
 == Changelog ==
+
+= 0.9.34 =
+* Claude のアプリ（カスタムコネクタ）・ChatGPT のアプリ（Codex）・Antigravity の標準のつなぎ方（アプリの設定の画面に入口の URL を登録して、ブラウザで招待コードを入れて許可する）を、使い方・手順書に「つなぎ方B」として書いた。管理画面の発行の結果に「③ 入口の URL」を出す。
+* Antigravity の戻り先（コードを画面に出すだけの Google のページ）を、「Web 版の AI からの接続も許す」がオフでも受け付ける（それまでは登録で断っていた）。
 
 = 0.9.33 =
 * トークンの「AI に貼る文」も、招待コードの文と同じく、AI が手元の呼び出しを作り、アプリに登録して、その会話のまま記事を作れるところまで進める（制作担当者に設定ファイルの書き換え・アプリの開き直しを頼まない）。

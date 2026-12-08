@@ -4,7 +4,7 @@
 
 ## 0. ブラウザで許可してつなぐ（おすすめ）
 
-管理者から2つ届きます：**① AI に貼る文**（秘密は入っていません）と、**② 招待コード**（`XXXX-XXXX-XXXX-XXXX-XXXX`）。
+管理者から3つ届きます：**① AI に貼る文**（秘密は入っていません）、**② 招待コード**（`XXXX-XXXX-XXXX-XXXX-XXXX`）、**③ 入口の URL**（秘密は入っていません）。つなぎ方は2つで、① を AI に貼るか（下の 1.〜3.）、③ をアプリの画面に登録します（0-1.）。
 
 1. ① を自分の AI（Claude Code・Codex など）にそのまま貼って送ります。「このコマンドを実行してよいか」と聞かれたら「許可」を押します。
 2. AI がブラウザに「AI からの接続を許可しますか？」の画面を開きます。② の招待コードを入れて「許可する」を押し、AI の画面に戻って「許可した」と伝えます。
@@ -24,6 +24,15 @@
 - パソコンを替えたときは、新しいパソコン用に招待コードをもらいます（1台に1つ）。
 - 写真：AI がツール `get-upload-url` でアップロード用の URL をもらい、`curl` で写真を送ります（コマンドを実行できる AI なら、頼むだけで自動で行います）。 写真が誰でも開ける URL にあるなら、その URL を伝えるだけで、サイトが取り込みます（ツール `import-image-url`。ログインが要る URL は読めません）。
 - この仕組みは、公開前（制作中）のサイトで使う前提です。公開したサイトでは、管理者がプラグインごと外します。
+
+### 0-1. アプリの画面でつなぐ（Claude のアプリ・Codex・Antigravity）
+
+管理者から届く **③ 入口の URL** を、AI のアプリの設定の画面に登録します（それぞれのアプリの標準のつなぎ方）。アプリがブラウザに「接続の許可」の画面を開くので、② の招待コードを入れて「許可する」を押します。
+
+- **Claude のアプリ**（デスクトップのチャット・Web 版）：「Customize（カスタマイズ）」→「Connectors（コネクタ）」→「+ Add」→「Add custom connector」→ URL を貼って「Continue」→ そのまま「Add」→「Connect」→ ブラウザで許可。会話の「+」→「Connectors」でオンにして使います。**入口が https で、管理者が「Web 版の AI からの接続」を許しているときだけ**（http のときは Claude Code で上の手順を使います）。Team・Enterprise は、組織のオーナーが先に「Organization settings → Connectors」で追加します。
+- **Codex**（ChatGPT のデスクトップアプリ。CLI・IDE と設定は共通）：「Settings」→「MCP servers」→「Add server」→ 名前（例 `ship-site`）・「Streamable HTTP」・URL →「Save」→「Restart」→ そのサーバーの「Authenticate」→ ブラウザで許可。ターミナルなら `codex mcp add ship-site --url （URL）`。http の入口でも使えます。
+- **Antigravity**（アプリ・IDE・CLI）：Antigravity の AI に「~/.gemini/config/mcp_config.json の mcpServers に、名前 ship-site で "serverUrl": "（URL）" を足して（ほかの設定は消さない）」と頼む（CLI なら `agy mcp add ship-site （URL）`）→ MCP Servers の一覧（アプリは Customizations → Installed → MCP Servers、IDE は「…」→ MCP Servers → Manage MCP Servers、CLI は `/mcp`）で「Authenticate」→ ブラウザで許可 → Antigravity のページに出たコードを「Copy to clipboard」でコピー → Antigravity の「Enter authorization code」に貼って「Submit」。コードは10分で使えなくなります。http の入口でも使えます。
+- 許可した後に、アプリに戻れなかった・コードを貼りそびれたときは、招待コードはもう使われています。管理者に新しい招待コードをもらってやり直します。
 
 ### 0-2. トークンでつなぐ（招待コードが使えないとき）
 

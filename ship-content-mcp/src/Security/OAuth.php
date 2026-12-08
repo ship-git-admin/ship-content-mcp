@@ -36,6 +36,18 @@ final class OAuth {
 	/** 戻り先に使えないアプリ専用の形（ブラウザの中で動くもの・危ないもの）。 */
 	private const BAD_SCHEMES = array( 'http', 'https', 'javascript', 'data', 'file', 'vbscript', 'about', 'blob', 'ftp', 'ws', 'wss', 'mailto', 'tel', 'sms', 'filesystem', 'view-source', 'chrome', 'intent' );
 
+	/**
+	 * パソコンの中で動く AI のアプリで、戻り先が https のページのもの（0.9.34）。戻り先 => アプリの名前。
+	 *
+	 * このページは、許可した後の認可コードを画面に出すだけで、制作担当者がそのコードを手元のアプリに貼る。
+	 * 鍵の受け取りは手元のアプリが PKCE（アプリだけが持つ合言葉）で行い、AI の会社のサーバーからはつながない。
+	 * そのため「Web 版の AI からの接続も許す」（oauth_remote_clients）がオフでも受け付ける（決まった URL だけ）。
+	 * Antigravity（アプリ・IDE・CLI）は、AI の登録（DCR）でこの戻り先を名乗る（Google の資料と、Antigravity CLI 1.5 で確かめた）。
+	 */
+	public const LOCAL_APP_REDIRECTS = array(
+		'https://antigravity.google/oauth-callback' => 'Antigravity',
+	);
+
 	// ---- 招待コード ------------------------------------------------------------
 
 	public static function new_invite_code(): string {
@@ -239,12 +251,17 @@ final class OAuth {
 		return in_array( strtolower( (string) ( $p['host'] ?? '' ) ), array( '127.0.0.1', 'localhost', '[::1]', '::1' ), true );
 	}
 
+	/** 戻り先が、認可コードを画面に出すアプリのページ（LOCAL_APP_REDIRECTS）なら、そのアプリの名前。違えば空。 */
+	public static function local_app( string $uri ): string {
+		return self::LOCAL_APP_REDIRECTS[ $uri ] ?? '';
+	}
+
 	/** 戻り先として受け付けるか。 */
 	public static function valid_redirect( string $uri, bool $allow_remote ): bool {
 		if ( '' === $uri || strlen( $uri ) > 500 || 1 === preg_match( '/[\s<>"\'\\\\]/', $uri ) ) {
 			return false;
 		}
-		if ( self::is_loopback( $uri ) ) {
+		if ( self::is_loopback( $uri ) || '' !== self::local_app( $uri ) ) {
 			return true;
 		}
 		if ( 1 !== preg_match( '#^([a-zA-Z][a-zA-Z0-9+.\-]*):#', $uri, $m ) || str_contains( $uri, '#' ) ) {

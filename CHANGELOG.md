@@ -1,5 +1,16 @@
 # 変更の記録
 
+## 0.9.34
+
+- 制作担当者に「客の AI にこう指示して」と文を渡すやり方は、AI の動きが毎回違い、サポートで案内しにくい（ユーザーの指摘）。Claude・Codex・Antigravity は、どれもアプリの設定の画面に入口の URL を登録すると、OAuth の自動登録（DCR）と PKCE でブラウザの許可の画面を開く、標準のつなぎ方を持っている。これを使い方・手順書に「つなぎ方B」として、アプリごとの手順で書いた（「AI に貼る文」は「つなぎ方A」として残す）。
+  - Claude のアプリ（デスクトップのチャット・Web 版）：Customize → Connectors → + Add → Add custom connector → URL → Continue → Add → Connect。Anthropic のサーバーからつなぐので、入口が https（443）で、基本設定の「Web 版の AI からの接続も許す」がオンのときだけ。Team・Enterprise は組織のオーナーが先に追加する。
+  - Codex（ChatGPT のデスクトップアプリ。CLI・IDE と設定は共通）：Settings → MCP servers → Add server → Streamable HTTP・URL → Save → Restart → Authenticate（CLI は `codex mcp add 名前 --url URL`）。
+  - Antigravity（アプリ・IDE・CLI）：`~/.gemini/config/mcp_config.json` の `mcpServers` に `serverUrl` を足し（Antigravity の AI に頼む文を載せた。CLI は `agy mcp add 名前 URL`）、MCP Servers の Authenticate → 許可 → Antigravity のページに出たコードを「Enter authorization code」に貼る。
+- Antigravity は、AI の登録（DCR）で戻り先に `https://antigravity.google/oauth-callback` を名乗り、プラグインは https の戻り先を「Web 版の AI からの接続も許す」がオンのときしか受け付けないので、登録で断っていた（記録に `register: invalid_redirect_uri`。Antigravity CLI では「Unauthorized」とだけ出て Authenticate が出ない）。このページは認可コードを画面に出すだけで、制作担当者がそのコードを手元のアプリに貼り、鍵の受け取りは手元のアプリが PKCE で行う（AI の会社のサーバーからはつながない）。この決まった URL だけを、設定がオフでも受け付けるようにした（`OAuth::LOCAL_APP_REDIRECTS`）。許可の画面の「許可したあとの戻り先」と案内も、「Antigravity のページ。許可するとコードが出るので、それを Antigravity の画面に貼ります」にした。
+- 管理画面の招待コードの発行の結果に「③ 入口の URL」（コピーできる）を足し、http のときは Claude のアプリのカスタムコネクタに使えないこと、「Web 版の AI」がオフのときはオンにすることを添えた。使い方（管理者向け）の写真「発行した直後の画面」を撮り直した。使い方（制作担当者向け）の古い写真（AI に貼る文の頭・管理者に送る文・全体の流れ・許可の画面・許可した後の画面・招待コードが違うときの画面）を今の画面にし、つなぎ方B の Antigravity のときの許可の画面を足した（許可の画面は、デモで見本のサイト名・ドメインに変えて描いた本物の画面）。
+- 使い方（制作担当者向け）を、用意するもの・つなぎ方の選び方（アプリごとの表）→ つなぎ方A（文を AI に貼る）→ つなぎ方B（Claude・Codex・Antigravity の手順）→ ブラウザで許可する（共通）→ つながったか確かめる、の順に組み直した。困ったときの表に、Claude のコネクタでつなげない・Authenticate が出ない・Antigravity の「No authorization code found」を足した。
+- 試験：Antigravity CLI 1.5.25（あなたの設定とは別の作業フォルダの設定で）と Codex CLI 0.166（別の設定の場所で）を、http の確認用 URL のデモにつなぎ、AI の登録・許可（ブラウザの代わりにサーバーの中で「許可する」と同じ処理）・鍵の受け取り・ツールの一覧（どちらも 15 個）まで通した。Antigravity は AI からのツールの呼び出し（list-post-types）もサーバーに届いた。0.9.33 のデモでは、Antigravity は登録で断られていた。Claude のアプリのカスタムコネクタは、https の試験の場がないので未確認（手順は Anthropic の資料による）。手元の試験・自己テスト T38。
+
 ## 0.9.33
 
 - 制作担当者が Codex（初期の設定）にトークンの「AI に貼る文」を貼ったところ、AI が「~/.codex/config.toml に書けない・サイトの名前が引けない（HTTP 000）」と止まり、制作担当者に「config.toml にヘッダーを書いて、アプリを開き直して」と頼んだ。原因は2つ：トークンの文が 0.9.32 の「AI が最後まで進める」形になっておらず「登録して、使い始める方法を教えて」のままだったこと、Codex の初期の設定（サンドボックス：作業フォルダの外に書けない・ネットワークなし、許可は求めたときだけ）を文が想定していなかったこと（0.9.32 の試験は、サンドボックスなしの Codex で行っていた）。

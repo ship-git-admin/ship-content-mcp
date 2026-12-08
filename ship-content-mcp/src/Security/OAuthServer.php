@@ -492,8 +492,11 @@ final class OAuthServer {
 	 */
 	private static function form_html( array $client, array $p, string $target, string $error ): string {
 		$scheme = strtolower( (string) strtok( $target, ':' ) );
+		$app    = OAuth::local_app( $target );
 		if ( '' === $target ) {
 			$where = 'このパソコンの中で動いている AI（許可したら、AI の画面に戻って「許可した」と伝えます）';
+		} elseif ( '' !== $app ) {
+			$where = $app . ' のページ（' . (string) wp_parse_url( $target, PHP_URL_HOST ) . '）。許可するとコードが出るので、それを ' . $app . ' の画面に貼ります';
 		} elseif ( OAuth::is_loopback( $target ) ) {
 			$where = 'このパソコンの中で動いている AI';
 		} elseif ( 'https' === $scheme ) {
@@ -515,7 +518,7 @@ final class OAuthServer {
 			. '<label for="scm-invite">管理者からもらった招待コード</label>'
 			. '<input type="text" id="scm-invite" name="invite_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" required>'
 			. '<div class="btns"><button type="submit" name="decision" value="allow" class="primary">許可する</button><button type="submit" name="decision" value="deny" formnovalidate>やめる</button></div>'
-			. '</form><p class="small">' . ( '' === $target ? '許可したら、AI の画面に戻って「許可した」と伝えてください。' : '許可すると、AI の画面に戻ります。' ) . '招待コードは1回だけ使えます。</p>';
+			. '</form><p class="small">' . ( '' === $target ? '許可したら、AI の画面に戻って「許可した」と伝えてください。' : ( '' !== $app ? '許可すると、' . $app . ' のページにコードが出ます。「Copy to clipboard」でコピーして、' . $app . ' の画面の「Enter authorization code」に貼ってください。' : '許可すると、AI の画面に戻ります。' ) ) . '招待コードは1回だけ使えます。</p>';
 		return self::shell( 'AI からの接続の許可', $body );
 	}
 

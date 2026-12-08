@@ -148,6 +148,13 @@ $check(
 	&& ! OAuth::valid_redirect( 'javascript:alert(1)', true ) && ! OAuth::valid_redirect( 'data:text/html,x', true ) && ! OAuth::valid_redirect( 'file:///etc/passwd', true ) && ! OAuth::valid_redirect( 'http://127.0.0.1/cb#x', false ) && ! OAuth::valid_redirect( '', false )
 );
 $check(
+	'OAuth：Antigravity の戻り先（コードを画面に出すページ）は、Web 版の設定がオフでも受け付ける。決まった URL だけ（0.9.34）',
+	OAuth::valid_redirect( 'https://antigravity.google/oauth-callback', false ) && 'Antigravity' === OAuth::local_app( 'https://antigravity.google/oauth-callback' )
+	&& ! OAuth::valid_redirect( 'https://antigravity.google/oauth-callback/x', false ) && ! OAuth::valid_redirect( 'https://antigravity.google/oauth-callback?x=1', false ) && ! OAuth::valid_redirect( 'https://antigravity.google.com/oauth/callback', false )
+	&& ! OAuth::valid_redirect( 'http://antigravity.google/oauth-callback', false ) && ! OAuth::valid_redirect( 'https://evil.example/oauth-callback', false ) && '' === OAuth::local_app( 'https://claude.ai/api/mcp/auth_callback' )
+	&& OAuth::redirect_matches( 'https://antigravity.google/oauth-callback', array( 'https://antigravity.google/oauth-callback' ) ) && ! OAuth::redirect_matches( 'https://antigravity.google/oauth-callback2', array( 'https://antigravity.google/oauth-callback' ) )
+);
+$check(
 	'OAuth：戻り先の照合（ループバックはポートを問わない・パスは同じ）',
 	OAuth::redirect_matches( 'http://127.0.0.1:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && ! OAuth::redirect_matches( 'http://127.0.0.1:61000/other', array( 'http://127.0.0.1:53682/callback' ) )
 	&& ! OAuth::redirect_matches( 'http://localhost:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && OAuth::redirect_matches( 'cursor://a/cb', array( 'cursor://a/cb' ) ) && ! OAuth::redirect_matches( 'cursor://a/cb2', array( 'cursor://a/cb' ) )

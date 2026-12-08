@@ -619,6 +619,7 @@ final class Command {
 			&& strlen( \ShipContentMcp\Security\OAuth::invite_hash( 'X' ) ) <= 64
 			&& \ShipContentMcp\Security\OAuth::pkce_ok( $ver38, $ch38 ) && ! \ShipContentMcp\Security\OAuth::pkce_ok( $ver38 . 'x', $ch38 )
 			&& \ShipContentMcp\Security\OAuth::valid_redirect( 'http://127.0.0.1:53682/callback', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'https://evil.example/cb', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'javascript:alert(1)', false )
+			&& \ShipContentMcp\Security\OAuth::valid_redirect( 'https://antigravity.google/oauth-callback', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'https://antigravity.google/oauth-callback/x', false )
 			&& \ShipContentMcp\Security\OAuth::redirect_matches( 'http://localhost:4000/cb', array( 'http://localhost:5000/cb' ) ) && ! \ShipContentMcp\Security\OAuth::redirect_matches( 'http://localhost:4000/other', array( 'http://localhost:5000/cb' ) )
 			&& array( 'S256' ) === $as38['code_challenge_methods_supported'] && 'unknown_token' === \ShipContentMcp\Security\OAuth::verify_access( 'smcpo_' . $ver38 )
 		);
