@@ -11,7 +11,6 @@ use ShipContentMcp\Admin\SettingsPage;
 use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Security\RequestContext;
-use ShipContentMcp\Security\SignatureAuth;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -22,9 +21,8 @@ final class Plugin {
 
 		RequestContext::hooks();
 		\ShipContentMcp\Security\TokenAuth::hooks();
-		\ShipContentMcp\Security\OAuthServer::hooks();
-		SignatureAuth::hooks();
 		\ShipContentMcp\Media\UploadEndpoint::hooks();
+		\ShipContentMcp\MCP\MoreImages::hooks();
 
 		if ( function_exists( 'wp_register_ability' ) ) {
 			add_action( 'wp_abilities_api_categories_init', array( Abilities::class, 'register_category' ) );
@@ -70,7 +68,6 @@ final class Plugin {
 			'adapter_version' => $adapter_version,
 			'acf_active'      => function_exists( 'acf_get_field_groups' ),
 			'acf_version'     => defined( 'ACF_VERSION' ) ? (string) ACF_VERSION : '',
-			'sodium'          => function_exists( 'sodium_crypto_sign_verify_detached' ),
 		);
 	}
 }

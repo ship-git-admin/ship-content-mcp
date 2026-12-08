@@ -1,8 +1,8 @@
 <?php
 /**
- * 端末の鍵とトークン（サイトには公開鍵・トークンのハッシュだけを置く）。
+ * トークン（サイトにはトークンのハッシュだけを置く）。0.9.36 でつなぎ方をトークンだけにした（端末の公開鍵・招待コードの行は、更新のときに止める）。
  *
- * 1台ごとに登録し、いつでも止められる（止めた鍵は消さずに残し、記録と照らせるようにする）。
+ * いつでも止められる（止めた行は消さずに残し、記録と照らせるようにする）。
  *
  * @package ShipContentMcp
  */
@@ -23,7 +23,7 @@ final class DeviceKeys {
 	 */
 	public static function find( string $key_id ): ?array {
 		global $wpdb;
-		if ( ! SignatureCodec::valid_key_id( $key_id ) ) {
+		if ( 1 !== preg_match( '/^k[0-9a-f]{16}$/', $key_id ) ) {
 			return null;
 		}
 		$t   = Installer::table( 'keys' );
@@ -39,41 +39,6 @@ final class DeviceKeys {
 		$t    = Installer::table( 'keys' );
 		$rows = $wpdb->get_results( "SELECT * FROM {$t} ORDER BY id DESC LIMIT 500", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		return is_array( $rows ) ? $rows : array();
-	}
-
-	/**
-	 * @throws \InvalidArgumentException 形が違う・登録済みのとき
-	 */
-	public static function add( int $user_id, string $label, string $public_key_b64, int $created_by ): string {
-		global $wpdb;
-		$public_key_b64 = trim( $public_key_b64 );
-		$raw            = SignatureCodec::decode_public_key( $public_key_b64 );
-		if ( null === $raw ) {
-			throw new \InvalidArgumentException( '公開鍵の形が違います（中継プログラムの keygen が表示した文字列を、そのまま貼ってください）' );
-		}
-		$normalized = base64_encode( $raw );
-		$t          = Installer::table( 'keys' );
-		$exists     = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE public_key = %s", $normalized ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
-		if ( (int) $exists > 0 ) {
-			throw new \InvalidArgumentException( 'この公開鍵は登録済みです（端末ごとに新しい鍵を作ってください）' );
-		}
-		$key_id = 'k' . bin2hex( random_bytes( 8 ) );
-		$ok     = $wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$t,
-			array(
-				'key_id'     => $key_id,
-				'user_id'    => $user_id,
-				'label'      => mb_substr( sanitize_text_field( $label ), 0, 100 ),
-				'public_key' => $normalized,
-				'created_at' => current_time( 'mysql', true ),
-				'created_by' => $created_by,
-			),
-			array( '%s', '%d', '%s', '%s', '%s', '%d' )
-		);
-		if ( ! $ok ) {
-			throw new \InvalidArgumentException( '鍵を登録できませんでした（表がない可能性があります。プラグインを一度無効にして有効にし直してください）' );
-		}
-		return $key_id;
 	}
 
 	// ---- トークン（管理画面で発行し、MCP の設定に入れるだけで使う） -------------------
@@ -164,7 +129,14 @@ final class DeviceKeys {
 		return $user_id;
 	}
 
-	/** 有効な鍵・トークンをすべて止める（公開の前の片付け）。止めた数を返す。 */
+	/** トークンでない行（0.9.35 までの端末の鍵・招待コード・ブラウザで許可した接続）で、止めていないものを止める。止めた数を返す。 */
+	public static function revoke_non_tokens( int $by ): int {
+		global $wpdb;
+		$t = Installer::table( 'keys' );
+		return (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET revoked_at = %s, revoked_by = %d WHERE revoked_at IS NULL AND public_key NOT LIKE %s", current_time( 'mysql', true ), $by, $wpdb->esc_like( self::TOKEN_MARK ) . '%' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** 有効なトークンをすべて止める（公開の前の片付け）。止めた数を返す。 */
 	public static function revoke_all( int $by ): int {
 		global $wpdb;
 		$t = Installer::table( 'keys' );

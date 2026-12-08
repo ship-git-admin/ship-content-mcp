@@ -21,6 +21,9 @@ echo "== PHP：ACF の値の検証・差分（架空の入力欄）"
 echo "== PHP：写真（形式・分割・base64・位置情報の削除）"
 "$PHP" tests/php/media_test.php | tail -1
 
+echo "== 写真の区画・仕上げの曲線・元の記事の読み取り"
+"$PHP" tests/php/photo_test.php | tail -1
+
 echo "== 制作方針の「そろえる表記」の読み取り"
 "$PHP" tests/php/notation_test.php | tail -1
 

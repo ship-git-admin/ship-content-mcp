@@ -104,6 +104,7 @@ final class UploadEndpoint {
 				'title'     => isset( $in['title'] ) ? mb_substr( sanitize_text_field( (string) $in['title'] ), 0, 200 ) : '',
 				'alt'       => isset( $in['alt'] ) ? mb_substr( sanitize_text_field( (string) $in['alt'] ), 0, 300 ) : '',
 				'parent'    => $parent,
+				'to_stage'  => ! empty( $in['to_stage'] ),
 			),
 			self::TTL
 		);
@@ -127,7 +128,7 @@ final class UploadEndpoint {
 				'command'    => $command,
 				'expires_at' => gmdate( 'c', time() + self::TTL ),
 				'max_mb'     => (int) Settings::get()['media_max_mb'],
-				'how_to'     => ( '' !== $local ? 'command を、そのままシェルで1回だけ実行してください。' : 'command の <写真のファイルのパス> を、手元の写真のパスに置き換えて、シェルで1回だけ実行してください（次からは local_path に手元のパスを入れて呼ぶと、そのまま実行できる command が返ります）。' ) . '返事の JSON の data.attachment_id を、ACF の画像の欄や featured_media に使います（url_large は本文の img に）。URL は30分・1回だけ使えます。',
+				'how_to'     => ( '' !== $local ? 'command を、そのままシェルで1回だけ実行してください。' : 'command の <写真のファイルのパス> を、手元の写真のパスに置き換えて、シェルで1回だけ実行してください（次からは local_path に手元のパスを入れて呼ぶと、そのまま実行できる command が返ります）。' ) . ( ! empty( $in['to_stage'] ) ? '返事の JSON の data.stage_id で、view-photo（確かめ）・edit-photo（隠す・仕上げ）・register-photo（登録）に進みます（まだメディアには登録されていません）。' : '返事の JSON の data.attachment_id を、ACF の画像の欄や featured_media に使います（url_large は本文の img に）。' ) . 'URL は30分・1回だけ使えます。',
 			),
 			'warnings' => array( UploadService::PUBLIC_NOTICE ),
 		);
@@ -177,6 +178,27 @@ final class UploadEndpoint {
 				'image/webp' => 'webp',
 			)[ $mime ];
 			$filename = pathinfo( (string) $t['filename'], PATHINFO_FILENAME ) . '.' . $ext;
+			if ( ! empty( $t['to_stage'] ) ) {
+				// 作業場所に置くだけ（メディアには登録しない。確かめ・加工の後に register-photo で登録する。0.9.36）。
+				$staged = PhotoStage::stage_bytes(
+					$body,
+					array(
+						'url'           => '',
+						'host'          => 'upload',
+						'attachment_id' => 0,
+					),
+					(string) $t['post_type']
+				);
+				AuditLog::write( 'tool', 'ok', '', 'upload url: staged', $log );
+				return new \WP_REST_Response(
+					array(
+						'ok'       => true,
+						'data'     => $staged['data'],
+						'warnings' => $staged['warnings'],
+					),
+					201
+				);
+			}
 			$sha      = hash( 'sha256', $body );
 			$existing = UploadService::existing( $sha );
 			if ( $existing > 0 ) {

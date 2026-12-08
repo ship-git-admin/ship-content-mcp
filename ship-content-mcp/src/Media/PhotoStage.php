@@ -1,0 +1,1183 @@
+<?php
+/**
+ * 写真の作業場所（0.9.36）。コマンドもファイルも使えない会話の AI（ChatGPT・Claude のアプリのチャットなど）が、
+ * 写真の取り込み・個人情報の確かめと隠し・仕上げ（現像）・登録を、サイトの上で行うためのもの。
+ *
+ * 流れ：stage-photo（URL か既存の写真から作業場所に置く）→ view-photo（全体・区画・拡大を画像で見る）→
+ *       edit-photo（隠す・仕上げ・切り出し・回転）→ view-photo（直した後を見る）→ register-photo（メディアに登録）。
+ *
+ * - 作業場所は wp-content/uploads/ship-content-mcp-stage/u{ユーザー}/{24桁}/（.htaccess で外から読めない）。24時間で消える。
+ * - 元の写真（base.jpg）と、直したこと（ops）・仕上げ（develop）を記録し、毎回 base から作り直す（JPEG を重ねて保存しない）。
+ * - 登録の前の確かめ：最後の直しの後に全体を見たこと、外観の写真（kind=exterior）は全部の区画を元の大きさで見たこと。
+ *   隠した区画は、隠した後にもう一度見る（見ていない区画があれば登録しない。PHOTO-003）。
+ * - ほかのユーザーの作業場所は見えない・使えない。
+ *
+ * @package ShipContentMcp
+ */
+
+namespace ShipContentMcp\Media;
+
+use ShipContentMcp\Content\PostTypes;
+use ShipContentMcp\Core\DomainError;
+use ShipContentMcp\Core\Settings;
+
+defined( 'ABSPATH' ) || exit;
+
+final class PhotoStage {
+
+	public const TTL          = 86400;
+	public const WORK_MAX     = 2400;
+	public const VIEW_ALL_MAX = 1280;
+	public const REGION_MAX   = 1024;
+	public const FINAL_MAX    = 2048;
+	public const MAX_STAGES   = 80;
+	public const MAX_OPS      = 80;
+	public const MASK_MAX     = 0.25;
+
+	/** 登録した写真に、どう作ったかを残す post meta。 */
+	public const META_PHOTO = '_ship_content_mcp_photo';
+
+	private const DIR          = 'ship-content-mcp-stage';
+	private const PURGE_OPTION = 'ship_content_mcp_stage_purged';
+	private const FONT         = 'DejaVu-Sans-Bold';
+
+	// ---- 外から呼ぶもの ---------------------------------------------------------------
+
+	public static function available(): bool {
+		return class_exists( '\Imagick' );
+	}
+
+	/**
+	 * 写真を作業場所に置く（URL・既存の添付・取り込み済みの中身）。
+	 *
+	 * @param array<string,mixed> $in post_type, url?, attachment_id?
+	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}
+	 * @throws DomainError
+	 */
+	public static function stage( array $in ): array {
+		self::assert_available();
+		$post_type = (string) ( $in['post_type'] ?? '' );
+		PostTypes::assert_writable( $post_type );
+		$url = trim( (string) ( $in['url'] ?? '' ) );
+		$aid = (int) ( $in['attachment_id'] ?? 0 );
+		if ( ( '' === $url ) === ( $aid <= 0 ) ) {
+			throw new DomainError( 'PHOTO-004', 'url xor attachment_id', false, 'url（写真そのものの URL）か attachment_id（登録済みの写真）のどちらか1つを指定してください' );
+		}
+		if ( '' !== $url ) {
+			$again = self::reuse( $url, $post_type );
+			if ( null !== $again ) {
+				return $again;
+			}
+			$got = self::fetch_largest( $url );
+			$out = self::stage_bytes(
+				$got['body'],
+				array(
+					'url'           => $got['url'],
+					'requested'     => $url,
+					'host'          => $got['host'],
+					'attachment_id' => 0,
+				),
+				$post_type
+			);
+			if ( $got['url'] !== $url ) {
+				$out['warnings'][] = '元のページの写真の大きい版（' . $got['url'] . '）を使いました。';
+			}
+			return $out;
+		}
+		$a = get_post( $aid );
+		if ( ! $a instanceof \WP_Post || 'attachment' !== $a->post_type || ! wp_attachment_is_image( $aid ) ) {
+			throw new DomainError( 'POST-001', 'attachment not an image: ' . $aid, false, 'attachment_id は、メディアに登録済みの写真の ID にしてください' );
+		}
+		$file = function_exists( 'wp_get_original_image_path' ) ? (string) wp_get_original_image_path( $aid ) : '';
+		if ( '' === $file || ! is_file( $file ) ) {
+			$file = (string) get_attached_file( $aid );
+		}
+		$body = is_file( $file ) ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		if ( '' === $body ) {
+			throw new DomainError( 'POST-001', 'attachment file missing: ' . $aid, false, 'その写真のファイルが見つかりません' );
+		}
+		return self::stage_bytes(
+			$body,
+			array(
+				'url'           => '',
+				'host'          => '',
+				'attachment_id' => $aid,
+			),
+			$post_type
+		);
+	}
+
+	/**
+	 * 同じ人が同じ URL の写真をもう置いていて、まだ登録していなければ、その作業場所を返す（置き直さない。0.9.36）。
+	 * 見た区画・直しはそのまま引き継ぐ。
+	 *
+	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}|null
+	 */
+	public static function reuse( string $url, string $post_type ): ?array {
+		$url = trim( $url );
+		if ( '' === $url ) {
+			return null;
+		}
+		$user  = get_current_user_id();
+		$found = null;
+		foreach ( (array) glob( self::user_dir( $user ) . '/*', GLOB_ONLYDIR ) as $d ) {
+			$s = self::load_state_file( (string) $d );
+			if ( null === $s || 0 !== (int) $s['registered'] || (string) $s['post_type'] !== $post_type || (int) $s['created'] + self::TTL - 600 < time() ) {
+				continue;
+			}
+			$src = (array) ( $s['source'] ?? array() );
+			if ( $url !== (string) ( $src['requested'] ?? '' ) && $url !== (string) ( $src['url'] ?? '' ) ) {
+				continue;
+			}
+			if ( null === $found || (int) $s['created'] > (int) $found['created'] ) {
+				$found = $s;
+			}
+		}
+		if ( null === $found ) {
+			return null;
+		}
+		return array(
+			'data'     => self::summary( $found ),
+			'warnings' => array( 'この写真はもう作業場所に置いてあるので、同じ stage_id を返しました（見た区画・直しはそのまま）。' ),
+			'log'      => array( 'detail' => 'stage reuse ' . $found['id'] ),
+		);
+	}
+
+	/**
+	 * 写真の URL を読む。WordPress の縮小版の URL（…-1024x768.jpg）なら、大きい版（…-scaled.jpg・….jpg）を先に試す。
+	 *
+	 * @return array{body:string,host:string,url:string}
+	 * @throws DomainError 最後の候補の誤り
+	 */
+	public static function fetch_largest( string $url ): array {
+		$cands = array_merge( \ShipContentMcp\Content\SourceReader::larger_guesses( $url ), array( $url ) );
+		$last  = null;
+		foreach ( $cands as $u ) {
+			try {
+				$got = UploadService::fetch_image( $u );
+				return array(
+					'body' => $got['body'],
+					'host' => $got['host'],
+					'url'  => $u,
+				);
+			} catch ( DomainError $e ) {
+				$last = $e;
+			}
+		}
+		throw $last ?? new DomainError( 'MEDIA-003', 'no candidates' );
+	}
+
+	/**
+	 * 取り込んだ中身を作業場所に置く（read-source の写真の取り込みからも使う）。
+	 *
+	 * @param array{url:string,host:string,attachment_id:int} $source
+	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}
+	 * @throws DomainError
+	 */
+	public static function stage_bytes( string $body, array $source, string $post_type ): array {
+		self::assert_available();
+		self::maybe_purge();
+		$user = get_current_user_id();
+		if ( self::count_for( $user ) >= self::MAX_STAGES ) {
+			throw new DomainError( 'PHOTO-004', 'too many stages', true, '作業場所の写真が多すぎます（' . self::MAX_STAGES . '枚まで）。登録（register-photo）を済ませるか、24時間待ってください' );
+		}
+		$info = @getimagesizefromstring( $body ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$mime = ImageSniff::sniff( substr( $body, 0, 16 ) );
+		if ( null === $mime || ! is_array( $info ) || ( $info['mime'] ?? '' ) !== $mime ) {
+			throw new DomainError( 'MEDIA-002', 'not an allowed image' );
+		}
+		[ $w0, $h0 ] = $info;
+		if ( $w0 < 16 || $h0 < 16 || $w0 > UploadService::MAX_SIDE || $h0 > UploadService::MAX_SIDE || $w0 * $h0 > UploadService::MAX_PIXELS ) {
+			throw new DomainError( 'MEDIA-002', 'dimensions out of range: ' . $w0 . 'x' . $h0, false, '写真の縦横の大きさが範囲外です（' . $w0 . '×' . $h0 . '）' );
+		}
+		$id  = bin2hex( random_bytes( 12 ) );
+		$dir = self::user_dir( $user ) . '/' . $id;
+		if ( ! wp_mkdir_p( $dir ) ) {
+			throw new DomainError( 'PHOTO-001', 'mkdir failed', true );
+		}
+		try {
+			$im = new \Imagick();
+			if ( 'image/jpeg' === $mime && max( $w0, $h0 ) > 2 * self::WORK_MAX ) {
+				// 大きな JPEG は、読むときに縮める（速く、メモリも少ない）。
+				[ $hw, $hh ] = PhotoGeometry::fit_long( (int) $w0, (int) $h0, self::WORK_MAX );
+				$im->setOption( 'jpeg:size', $hw . 'x' . $hh );
+			}
+			$im->readImageBlob( $body );
+			$im->setIteratorIndex( 0 );
+			$im = $im->getImage();
+			$im->autoOrient();
+			$cs = $im->getImageColorspace();
+			if ( \Imagick::COLORSPACE_SRGB !== $cs && \Imagick::COLORSPACE_RGB !== $cs ) {
+				$im->transformImageColorspace( \Imagick::COLORSPACE_SRGB );
+			}
+			if ( $im->getImageAlphaChannel() ) {
+				$im->setImageBackgroundColor( new \ImagickPixel( 'white' ) );
+				$im = $im->mergeImageLayers( \Imagick::LAYERMETHOD_FLATTEN );
+			}
+			$im->stripImage();
+			$w = $im->getImageWidth();
+			$h = $im->getImageHeight();
+			if ( max( $w, $h ) > self::WORK_MAX ) {
+				[ $w, $h ] = PhotoGeometry::fit_long( $w, $h, self::WORK_MAX );
+				$im->resizeImage( $w, $h, \Imagick::FILTER_LANCZOS, 1 );
+			}
+			self::write_jpeg( $im, $dir . '/base.jpg', 95 );
+			$w = $im->getImageWidth();
+			$h = $im->getImageHeight();
+			$im->clear();
+		} catch ( \ImagickException $e ) {
+			self::rrmdir( $dir );
+			throw new DomainError( 'PHOTO-001', 'imagick: ' . mb_substr( $e->getMessage(), 0, 120 ), false, 'この写真を読み込めませんでした（壊れているか、対応していない形式です）' );
+		}
+		$state = array(
+			'v'            => 1,
+			'id'           => $id,
+			'user'         => $user,
+			'post_type'    => $post_type,
+			'created'      => time(),
+			'source'       => $source + array(
+				'width'  => (int) $w0,
+				'height' => (int) $h0,
+				'sha256' => hash( 'sha256', $body ),
+			),
+			'base'         => array(
+				'w' => $w,
+				'h' => $h,
+			),
+			'geom'         => array(
+				'w' => $w,
+				'h' => $h,
+			),
+			'version'      => 1,
+			'ops'          => array(),
+			'develop'      => null,
+			'viewed_all'   => 0,
+			'tiles_viewed' => array(),
+			'work_version' => 0,
+			'registered'   => 0,
+		);
+		self::save_state( $dir, $state );
+		return array(
+			'data'     => self::summary( $state ),
+			'warnings' => array(),
+			'log'      => array( 'detail' => 'stage ' . $id . ( '' !== $source['host'] ? ' from ' . $source['host'] : ' from #' . $source['attachment_id'] ) ),
+		);
+	}
+
+	/**
+	 * 作業場所の写真を画像で返す（view-photo）。全体（区画の線と名前つき）・1区画（元の大きさ・目盛りつき）・拡大（写真全体の割合で指定）・
+	 * check（全体と全部の区画を、別々の画像で1回に）。
+	 *
+	 * @param array<string,mixed> $in stage_id, area, region?, original?
+	 * @return array{images:list<string>,log:array<string,mixed>}
+	 * @throws DomainError
+	 */
+	public static function view( array $in ): array {
+		self::assert_available();
+		$id       = (string) ( $in['stage_id'] ?? '' );
+		$area     = strtoupper( trim( (string) ( $in['area'] ?? 'ALL' ) ) );
+		$original = ! empty( $in['original'] );
+		return self::locked(
+			$id,
+			static function ( string $dir, array $state ) use ( $in, $area, $original, $id ): array {
+				self::assert_open( $state );
+				$im = $original ? self::read( $dir . '/base.jpg' ) : self::work( $dir, $state );
+				$w  = $im->getImageWidth();
+				$h  = $im->getImageHeight();
+				$g  = PhotoGeometry::grid( $w, $h );
+				$more = array();
+				if ( 'CHECK' === $area ) {
+					// 全体と、全部の区画（1区画ずつ別の画像。並べて1枚にはしない）を、1回で返す（0.9.36）。
+					$out = self::render_all( $im, $g, $original ? 'ORIGINAL (before edits)' : 'ALL  v' . $state['version'] );
+					foreach ( $g['tiles'] as $t ) {
+						$more[] = self::render_tile( $im, $t, ( $original ? 'ORIGINAL ' : '' ) . $t['name'] . '  v' . $state['version'] );
+						if ( ! $original ) {
+							$state['tiles_viewed'][ $t['name'] ] = true;
+						}
+					}
+					if ( ! $original ) {
+						$state['viewed_all'] = (int) $state['version'];
+					}
+				} elseif ( 'ALL' === $area ) {
+					$out = self::render_all( $im, $g, $original ? 'ORIGINAL (before edits)' : 'ALL  v' . $state['version'] );
+					if ( ! $original ) {
+						$state['viewed_all'] = (int) $state['version'];
+					}
+				} elseif ( 'REGION' === $area ) {
+					$r = PhotoGeometry::area_px( (array) ( $in['region'] ?? array() ), $w, $h, $g );
+					if ( null === $r ) {
+						throw new DomainError( 'PHOTO-004', 'bad region', false, 'region（x・y・w・h は写真全体の割合 0〜100）が正しくありません' );
+					}
+					$out = self::render_region( $im, $r, $w, $h, ( $original ? 'ORIGINAL ' : '' ) . 'ZOOM  v' . $state['version'] );
+				} else {
+					$t = PhotoGeometry::tile( $g, $area );
+					if ( null === $t ) {
+						throw new DomainError( 'PHOTO-004', 'bad tile ' . $area, false, 'area は check・all・region・区画の名前（' . implode( '・', array_column( $g['tiles'], 'name' ) ) . '）のどれかです' );
+					}
+					$out = self::render_tile( $im, $t, ( $original ? 'ORIGINAL ' : '' ) . $t['name'] . '  v' . $state['version'] );
+					if ( ! $original ) {
+						$state['tiles_viewed'][ $t['name'] ] = true;
+					}
+				}
+				$im->clear();
+				self::save_state( $dir, $state );
+				return array(
+					'images' => array_merge( array( $out ), $more ),
+					'log'    => array( 'detail' => 'view ' . $id . ' ' . strtolower( $area ) ),
+				);
+			}
+		);
+	}
+
+	/**
+	 * 写真を直す（edit-photo）。operations を順に当てる。
+	 *
+	 * @param array<string,mixed> $in stage_id, operations
+	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}
+	 * @throws DomainError
+	 */
+	public static function edit( array $in ): array {
+		self::assert_available();
+		$id  = (string) ( $in['stage_id'] ?? '' );
+		$ops = array_values( (array) ( $in['operations'] ?? array() ) );
+		if ( array() === $ops ) {
+			throw new DomainError( 'PHOTO-004', 'no operations', false, 'operations に直すことを1つ以上入れてください' );
+		}
+		return self::locked(
+			$id,
+			static function ( string $dir, array $state ) use ( $ops, $id ): array {
+				self::assert_open( $state );
+				$warnings = array();
+				$done     = array();
+				foreach ( $ops as $n => $op ) {
+					$op   = (array) $op;
+					$type = (string) ( $op['type'] ?? '' );
+					$geom = $state['geom'];
+					$grid = PhotoGeometry::grid( (int) $geom['w'], (int) $geom['h'] );
+					switch ( $type ) {
+						case 'mask':
+							$r = PhotoGeometry::area_px( (array) ( $op['area'] ?? array() ), (int) $geom['w'], (int) $geom['h'], $grid );
+							if ( null === $r ) {
+								throw new DomainError( 'PHOTO-004', 'bad mask area #' . $n, false, ( $n + 1 ) . '番目：area が正しくありません（tile は区画の名前、x・y・w・h はその区画の中の割合 0〜100。tile を省くと写真全体の割合）' );
+							}
+							if ( $r['w'] * $r['h'] > self::MASK_MAX * $geom['w'] * $geom['h'] ) {
+								throw new DomainError( 'PHOTO-004', 'mask too large #' . $n, false, ( $n + 1 ) . '番目：隠す範囲が広すぎます（写真の ' . (int) ( self::MASK_MAX * 100 ) . '% まで）。隠す物（表札・ナンバー・文字の所）だけを、少し余白を付けて囲んでください' );
+							}
+							$style = 'fill' === ( $op['style'] ?? '' ) ? 'fill' : 'blur';
+							$color = is_string( $op['color'] ?? null ) && preg_match( '/^#[0-9a-fA-F]{6}$/', $op['color'] ) ? strtolower( $op['color'] ) : '';
+							$state['ops'][] = array(
+								'op'    => 'mask',
+								'style' => $style,
+								'color' => $color,
+							) + $r;
+							$touched = PhotoGeometry::touching( $r, $grid );
+							foreach ( $touched as $t ) {
+								unset( $state['tiles_viewed'][ $t ] );
+							}
+							$done[] = 'mask ' . $style . ' ' . implode( '・', $touched );
+							break;
+						case 'crop':
+							$r = PhotoGeometry::area_px( (array) ( $op['area'] ?? array() ), (int) $geom['w'], (int) $geom['h'], $grid );
+							if ( null === $r ) {
+								throw new DomainError( 'PHOTO-004', 'bad crop area #' . $n, false, ( $n + 1 ) . '番目：切り出す area が正しくありません' );
+							}
+							$r = self::fit_aspect( $r, (string) ( $op['aspect'] ?? '' ) );
+							if ( min( $r['w'], $r['h'] ) < 200 ) {
+								throw new DomainError( 'PHOTO-004', 'crop too small #' . $n, false, ( $n + 1 ) . '番目：切り出すと小さくなりすぎます' );
+							}
+							$state['ops'][]        = array( 'op' => 'crop' ) + $r;
+							$state['geom']         = array(
+								'w' => $r['w'],
+								'h' => $r['h'],
+							);
+							$state['tiles_viewed'] = array();
+							$done[]                = 'crop ' . $r['w'] . 'x' . $r['h'];
+							break;
+						case 'rotate':
+							$deg = (int) ( $op['degrees'] ?? 0 );
+							if ( ! in_array( $deg, array( 90, 180, 270 ), true ) ) {
+								throw new DomainError( 'PHOTO-004', 'bad rotate #' . $n, false, ( $n + 1 ) . '番目：degrees は 90・180・270（時計回り）です' );
+							}
+							$state['ops'][] = array(
+								'op'  => 'rotate',
+								'deg' => $deg,
+							);
+							if ( 180 !== $deg ) {
+								$state['geom'] = array(
+									'w' => $geom['h'],
+									'h' => $geom['w'],
+								);
+							}
+							$state['tiles_viewed'] = array();
+							$done[]                = 'rotate ' . $deg;
+							break;
+						case 'develop':
+							$state['develop'] = PhotoTone::params( $op );
+							$done[]           = 'develop ' . $state['develop']['preset'];
+							break;
+						case 'develop_off':
+							$state['develop'] = null;
+							$done[]           = 'develop off';
+							break;
+						case 'undo':
+							if ( array() === $state['ops'] ) {
+								$warnings[] = ( $n + 1 ) . '番目：取り消す直しがありません。';
+								break;
+							}
+							array_pop( $state['ops'] );
+							$state['geom']         = self::geom_after( $state );
+							$state['tiles_viewed'] = array();
+							$done[]                = 'undo';
+							break;
+						case 'reset':
+							$state['ops']          = array();
+							$state['develop']      = null;
+							$state['geom']         = $state['base'];
+							$state['tiles_viewed'] = array();
+							$done[]                = 'reset';
+							break;
+						default:
+							throw new DomainError( 'PHOTO-004', 'unknown op ' . $type, false, ( $n + 1 ) . '番目：type は mask・develop・develop_off・crop・rotate・undo・reset のどれかです' );
+					}
+				}
+				if ( count( $state['ops'] ) > self::MAX_OPS ) {
+					throw new DomainError( 'PHOTO-004', 'too many ops', false, '直しが多すぎます（' . self::MAX_OPS . 'まで）。reset からやり直してください' );
+				}
+				++$state['version'];
+				// 作り直して確かめる（失敗したら保存しない）。
+				$im   = self::render( $dir, $state );
+				$clip = self::clipping( $im );
+				self::write_jpeg( $im, $dir . '/work.jpg', 92 );
+				$im->clear();
+				$state['work_version'] = (int) $state['version'];
+				self::save_state( $dir, $state );
+				if ( null !== $state['develop'] && ( $clip['white'] >= 1.0 || $clip['black'] >= 1.0 ) ) {
+					$warnings[] = '白飛び ' . $clip['white'] . '%・黒つぶれ ' . $clip['black'] . '% です（どちらも 1% 未満が目安）。exposure・shadows・contrast を見直してください。';
+				}
+				return array(
+					'data'     => self::summary( $state ) + array(
+						'applied'  => $done,
+						'clipping' => $clip,
+					),
+					'warnings' => $warnings,
+					'log'      => array( 'detail' => 'edit ' . $id . ' ' . implode( ', ', $done ) ),
+				);
+			}
+		);
+	}
+
+	/**
+	 * 作業場所の写真をメディアに登録する（register-photo）。
+	 *
+	 * @param array<string,mixed> $in stage_id, post_type, kind, filename?, title?, alt?, attach_to_post_id?, long_side?
+	 * @return array{data:array<string,mixed>,warnings:list<string>,log:array<string,mixed>}
+	 * @throws DomainError
+	 */
+	public static function register( array $in ): array {
+		self::assert_available();
+		$id = (string) ( $in['stage_id'] ?? '' );
+		return self::locked(
+			$id,
+			static function ( string $dir, array $state ) use ( $in, $id ): array {
+				if ( (int) $state['registered'] > 0 && get_post( (int) $state['registered'] ) ) {
+					return array(
+						'data'     => UploadService::attachment_info( (int) $state['registered'] ) + array( 'idempotent_replay' => true ),
+						'warnings' => array( 'この写真はもう登録しました（同じ attachment_id を返しました）。' ),
+						'log'      => array( 'post_id' => (int) $state['registered'] ),
+					);
+				}
+				$post_type = (string) ( $in['post_type'] ?? '' );
+				if ( $post_type !== $state['post_type'] ) {
+					throw new DomainError( 'PHOTO-004', 'post_type mismatch', false, 'post_type が、stage-photo のときと違います' );
+				}
+				PostTypes::assert_writable( $post_type );
+				$parent = UploadService::check_parent( (int) ( $in['attach_to_post_id'] ?? 0 ), $post_type );
+				$kind   = 'closeup' === ( $in['kind'] ?? '' ) ? 'closeup' : 'exterior';
+				$geom   = $state['geom'];
+				$grid   = PhotoGeometry::grid( (int) $geom['w'], (int) $geom['h'] );
+				$need   = array();
+				if ( (int) $state['viewed_all'] !== (int) $state['version'] ) {
+					$need[] = 'all';
+				}
+				if ( 'exterior' === $kind ) {
+					foreach ( $grid['tiles'] as $t ) {
+						if ( empty( $state['tiles_viewed'][ $t['name'] ] ) ) {
+							$need[] = $t['name'];
+						}
+					}
+				}
+				if ( array() !== $need ) {
+					throw new DomainError(
+						'PHOTO-003',
+						'not checked: ' . implode( ',', $need ),
+						false,
+						'まだ見ていない所があるので登録しません。view-photo を area=check で呼んで（直した後の全体と全部の区画）、もう一度呼んでください。見ていない所：' . implode( '・', $need ),
+						array(
+							array(
+								'need_view' => $need,
+								'version'   => (int) $state['version'],
+							),
+						)
+					);
+				}
+				$im   = self::render( $dir, $state );
+				$cur  = max( $im->getImageWidth(), $im->getImageHeight() );
+				$long = (int) ( $in['long_side'] ?? 0 );
+				if ( $long <= 0 ) {
+					$long = null !== $state['develop'] ? self::FINAL_MAX : min( $cur, self::FINAL_MAX );
+				}
+				$long = max( 400, min( self::FINAL_MAX, $long ) );
+				$up   = $long > $cur;
+				if ( $long !== $cur ) {
+					[ $tw, $th ] = PhotoGeometry::fit_long( $im->getImageWidth(), $im->getImageHeight(), $long );
+					$im->resizeImage( $tw, $th, \Imagick::FILTER_LANCZOS, 1 );
+				}
+				if ( $up || null !== $state['develop'] ) {
+					self::sharpen( $im, $up ? 0.7 : 0.45 );
+				}
+				$base = sanitize_file_name( (string) pathinfo( (string) ( $in['filename'] ?? '' ), PATHINFO_FILENAME ) );
+				$name = ( '' !== $base ? mb_substr( $base, 0, 150 ) : 'photo-' . substr( $id, 0, 8 ) ) . '.jpg';
+				require_once ABSPATH . 'wp-admin/includes/file.php';
+				$tmp = (string) wp_tempnam( $name );
+				try {
+					self::write_jpeg( $im, $tmp, 90 );
+					$im->clear();
+					$stored = ( new UploadService() )->store( $tmp, $name, 'image/jpeg', $post_type, $parent, $in, (string) hash_file( 'sha256', $tmp ) );
+					$tmp    = '';
+				} finally {
+					if ( '' !== $tmp && file_exists( $tmp ) ) {
+						wp_delete_file( $tmp );
+					}
+				}
+				$masks = 0;
+				foreach ( $state['ops'] as $o ) {
+					$masks += 'mask' === $o['op'] ? 1 : 0;
+				}
+				$record = array(
+					'source_url'           => (string) $state['source']['url'],
+					'source_attachment_id' => (int) $state['source']['attachment_id'],
+					'kind'                 => $kind,
+					'tiles_checked'        => 'exterior' === $kind ? count( $grid['tiles'] ) : 0,
+					'masks'                => $masks,
+					'cropped'              => in_array( 'crop', array_column( $state['ops'], 'op' ), true ),
+					'rotated'              => in_array( 'rotate', array_column( $state['ops'], 'op' ), true ),
+					'develop'              => PhotoTone::shown( $state['develop'] ),
+					'long_side'            => $long,
+					'at'                   => gmdate( 'c' ),
+				);
+				update_post_meta( $stored['id'], self::META_PHOTO, (string) wp_json_encode( $record ) );
+				$state['registered'] = $stored['id'];
+				foreach ( array( 'base.jpg', 'work.jpg' ) as $f ) {
+					if ( is_file( $dir . '/' . $f ) ) {
+						wp_delete_file( $dir . '/' . $f );
+					}
+				}
+				self::save_state( $dir, $state );
+				return array(
+					'data'     => $stored['data'] + array( 'photo' => $record ),
+					'warnings' => $stored['warnings'],
+					'log'      => array(
+						'post_id' => $stored['id'],
+						'detail'  => 'register ' . $id . ' as #' . $stored['id'],
+					),
+				);
+			}
+		);
+	}
+
+	// ---- 作り直し ---------------------------------------------------------------------
+
+	/** 今の版の写真（作業用の大きさ）。作り直したものがあればそれを使う。 */
+	private static function work( string $dir, array &$state ): \Imagick {
+		$file = $dir . '/work.jpg';
+		if ( (int) $state['work_version'] === (int) $state['version'] && is_file( $file ) ) {
+			return self::read( $file );
+		}
+		if ( array() === $state['ops'] && null === $state['develop'] ) {
+			return self::read( $dir . '/base.jpg' );
+		}
+		$im = self::render( $dir, $state );
+		self::write_jpeg( $im, $file, 92 );
+		$state['work_version'] = (int) $state['version'];
+		return $im;
+	}
+
+	/** base から、直したことと仕上げを当てて作り直す。 */
+	private static function render( string $dir, array $state ): \Imagick {
+		$im = self::read( $dir . '/base.jpg' );
+		foreach ( $state['ops'] as $o ) {
+			switch ( $o['op'] ) {
+				case 'mask':
+					self::apply_mask( $im, $o );
+					break;
+				case 'crop':
+					$im->cropImage( (int) $o['w'], (int) $o['h'], (int) $o['x'], (int) $o['y'] );
+					$im->setImagePage( 0, 0, 0, 0 );
+					break;
+				case 'rotate':
+					$im->rotateImage( new \ImagickPixel( 'black' ), (int) $o['deg'] );
+					$im->setImagePage( 0, 0, 0, 0 );
+					break;
+			}
+		}
+		if ( is_array( $state['develop'] ) ) {
+			self::develop( $im, $state['develop'] );
+		}
+		return $im;
+	}
+
+	/**
+	 * 隠す：blur＝その所をにじませる（細かく縮めてから広げ、ぼかす。文字が読めない粗さ）、fill＝周りの色（か color）で塗る。
+	 * 縁はなだらかにして周りになじませる。
+	 *
+	 * @param array<string,mixed> $o x, y, w, h, style, color
+	 */
+	private static function apply_mask( \Imagick $im, array $o ): void {
+		$iw = $im->getImageWidth();
+		$ih = $im->getImageHeight();
+		$x  = (int) $o['x'];
+		$y  = (int) $o['y'];
+		$w  = (int) $o['w'];
+		$h  = (int) $o['h'];
+		$f  = (int) max( 2, min( 16, round( min( $w, $h ) * 0.1 ) ) );
+		$ex = array(
+			'x' => max( 0, $x - 2 * $f ),
+			'y' => max( 0, $y - 2 * $f ),
+		);
+		$ex['w'] = min( $iw, $x + $w + 2 * $f ) - $ex['x'];
+		$ex['h'] = min( $ih, $y + $h + 2 * $f ) - $ex['y'];
+		if ( 'fill' === $o['style'] ) {
+			$color = '' !== (string) $o['color'] ? (string) $o['color'] : self::ring_color( $im, $x, $y, $w, $h );
+			$patch = new \Imagick();
+			$patch->newImage( $ex['w'], $ex['h'], new \ImagickPixel( $color ) );
+			$patch->setImageColorspace( $im->getImageColorspace() );
+		} else {
+			$patch = $im->getImageRegion( $ex['w'], $ex['h'], $ex['x'], $ex['y'] );
+			$block = (int) max( 6, round( min( $w, $h ) / 5 ) );
+			$patch->scaleImage( max( 1, (int) ceil( $ex['w'] / $block ) ), max( 1, (int) ceil( $ex['h'] / $block ) ) );
+			$patch->resizeImage( $ex['w'], $ex['h'], \Imagick::FILTER_TRIANGLE, 1 );
+			$patch->blurImage( 0, max( 2.0, $block * 0.6 ) );
+		}
+		$mask = new \Imagick();
+		$mask->newImage( $ex['w'], $ex['h'], new \ImagickPixel( 'black' ) );
+		$d = new \ImagickDraw();
+		$d->setFillColor( new \ImagickPixel( 'white' ) );
+		$d->rectangle( $x - $ex['x'] - $f, $y - $ex['y'] - $f, $x - $ex['x'] + $w - 1 + $f, $y - $ex['y'] + $h - 1 + $f );
+		$mask->drawImage( $d );
+		$mask->blurImage( 0, $f / 2 );
+		$patch->setImageAlphaChannel( \Imagick::ALPHACHANNEL_SET );
+		$patch->compositeImage( $mask, \Imagick::COMPOSITE_COPYOPACITY, 0, 0 );
+		$im->compositeImage( $patch, \Imagick::COMPOSITE_OVER, $ex['x'], $ex['y'] );
+		$patch->clear();
+		$mask->clear();
+	}
+
+	/** 四角のすぐ外の帯の平均の色（#rrggbb）。 */
+	private static function ring_color( \Imagick $im, int $x, int $y, int $w, int $h ): string {
+		$iw    = $im->getImageWidth();
+		$ih    = $im->getImageHeight();
+		$t     = (int) max( 3, round( min( $w, $h ) * 0.15 ) );
+		$boxes = array(
+			array( $x, max( 0, $y - $t ), $w, min( $t, $y ) ),
+			array( $x, $y + $h, $w, min( $t, $ih - $y - $h ) ),
+			array( max( 0, $x - $t ), $y, min( $t, $x ), $h ),
+			array( $x + $w, $y, min( $t, $iw - $x - $w ), $h ),
+		);
+		$sum = array( 0.0, 0.0, 0.0 );
+		$n   = 0;
+		foreach ( $boxes as [ $bx, $by, $bw, $bh ] ) {
+			if ( $bw < 1 || $bh < 1 ) {
+				continue;
+			}
+			$r = $im->getImageRegion( $bw, $bh, $bx, $by );
+			$r->scaleImage( 1, 1 );
+			$c = $r->getImagePixelColor( 0, 0 )->getColor( 1 );
+			$r->clear();
+			$a       = $bw * $bh;
+			$sum[0] += $c['r'] * $a;
+			$sum[1] += $c['g'] * $a;
+			$sum[2] += $c['b'] * $a;
+			$n      += $a;
+		}
+		if ( 0 === $n ) {
+			return '#808080';
+		}
+		return sprintf( '#%02x%02x%02x', (int) round( 255 * $sum[0] / $n ), (int) round( 255 * $sum[1] / $n ), (int) round( 255 * $sum[2] / $n ) );
+	}
+
+	/**
+	 * 仕上げ（現像）。写真全体に同じだけかける。
+	 *
+	 * @param array<string,mixed> $p PhotoTone::params の結果
+	 */
+	private static function develop( \Imagick $im, array $p ): void {
+		$thumb = clone $im;
+		$thumb->thumbnailImage( 200, 200, true );
+		$tw  = $thumb->getImageWidth();
+		$th  = $thumb->getImageHeight();
+		$rgb = $thumb->exportImagePixels( 0, 0, $tw, $th, 'RGB', \Imagick::PIXEL_FLOAT );
+		$px  = array();
+		for ( $i = 0, $n = count( $rgb ); $i + 2 < $n; $i += 3 ) {
+			$px[] = array( (float) $rgb[ $i ], (float) $rgb[ $i + 1 ], (float) $rgb[ $i + 2 ] );
+		}
+		$gain = PhotoTone::wb_gain( $px, (float) $p['wb'] );
+		foreach ( array( \Imagick::CHANNEL_RED, \Imagick::CHANNEL_GREEN, \Imagick::CHANNEL_BLUE ) as $k => $ch ) {
+			if ( abs( $gain[ $k ] - 1.0 ) > 0.001 ) {
+				$im->evaluateImage( \Imagick::EVALUATE_MULTIPLY, $gain[ $k ], $ch );
+				$thumb->evaluateImage( \Imagick::EVALUATE_MULTIPLY, $gain[ $k ], $ch );
+			}
+		}
+		$thumb->transformImageColorspace( \Imagick::COLORSPACE_LAB );
+		$ls = array_map( 'floatval', $thumb->exportImagePixels( 0, 0, $tw, $th, 'R', \Imagick::PIXEL_FLOAT ) );
+		$thumb->clear();
+		[ $lo, $hi ] = PhotoTone::levels( $ls, $p );
+
+		$im->transformImageColorspace( \Imagick::COLORSPACE_LAB );
+		if ( (float) $p['noise'] >= 0.1 ) {
+			$im->blurImage( 0, 0.4 + 2.0 * (float) $p['noise'], \Imagick::CHANNEL_GREEN | \Imagick::CHANNEL_BLUE );
+		}
+		$luts = array(
+			\Imagick::CHANNEL_RED   => PhotoTone::tone_lut( $p, $lo, $hi ),
+			\Imagick::CHANNEL_GREEN => PhotoTone::chroma_lut( $p, false ),
+			\Imagick::CHANNEL_BLUE  => PhotoTone::chroma_lut( $p, true ),
+		);
+		foreach ( $luts as $ch => $lut ) {
+			$clut = new \Imagick();
+			$clut->readImageBlob( PhotoTone::pgm( $lut ) );
+			$im->clutImage( $clut, $ch );
+			$clut->clear();
+		}
+		$im->transformImageColorspace( \Imagick::COLORSPACE_SRGB );
+	}
+
+	/** 明るさ（Lab の L）だけを少しシャープにする（縁に色のふちを出さない）。 */
+	private static function sharpen( \Imagick $im, float $amount ): void {
+		$im->transformImageColorspace( \Imagick::COLORSPACE_LAB );
+		$im->unsharpMaskImage( 0, 0.9, $amount, 0.02, \Imagick::CHANNEL_RED );
+		$im->transformImageColorspace( \Imagick::COLORSPACE_SRGB );
+	}
+
+	/**
+	 * 白飛び・黒つぶれの割合（%。赤・緑・青がそろって 250 以上・8 以下）。
+	 *
+	 * @return array{white:float,black:float}
+	 */
+	private static function clipping( \Imagick $im ): array {
+		$t = clone $im;
+		$t->thumbnailImage( 400, 400, true );
+		$w   = $t->getImageWidth();
+		$h   = $t->getImageHeight();
+		$px  = $t->exportImagePixels( 0, 0, $w, $h, 'RGB', \Imagick::PIXEL_CHAR );
+		$t->clear();
+		$n   = intdiv( count( $px ), 3 );
+		$wh  = 0;
+		$bl  = 0;
+		for ( $i = 0; $i < $n; $i++ ) {
+			$r = $px[ 3 * $i ];
+			$g = $px[ 3 * $i + 1 ];
+			$b = $px[ 3 * $i + 2 ];
+			if ( $r >= 250 && $g >= 250 && $b >= 250 ) {
+				++$wh;
+			} elseif ( $r <= 8 && $g <= 8 && $b <= 8 ) {
+				++$bl;
+			}
+		}
+		return array(
+			'white' => $n > 0 ? round( 100 * $wh / $n, 2 ) : 0.0,
+			'black' => $n > 0 ? round( 100 * $bl / $n, 2 ) : 0.0,
+		);
+	}
+
+	// ---- 見る画像を作る -----------------------------------------------------------------
+
+	/**
+	 * 全体：長辺 VIEW_ALL_MAX に縮め、区画の線と名前を描く。上に見出しの帯。
+	 *
+	 * @param array{cols:int,rows:int,tiles:list<array{name:string,x:int,y:int,w:int,h:int}>} $g
+	 */
+	private static function render_all( \Imagick $im, array $g, string $title ): string {
+		$w  = $im->getImageWidth();
+		$h  = $im->getImageHeight();
+		$v  = clone $im;
+		$sc = min( 1.0, self::VIEW_ALL_MAX / max( $w, $h ) );
+		if ( $sc < 1.0 ) {
+			$v->resizeImage( (int) round( $w * $sc ), (int) round( $h * $sc ), \Imagick::FILTER_LANCZOS, 1 );
+		}
+		$d = new \ImagickDraw();
+		$d->setStrokeColor( new \ImagickPixel( 'rgba(255,255,255,0.85)' ) );
+		$d->setStrokeWidth( 2 );
+		foreach ( $g['tiles'] as $t ) {
+			if ( $t['x'] > 0 ) {
+				$d->line( $t['x'] * $sc, $t['y'] * $sc, $t['x'] * $sc, ( $t['y'] + $t['h'] ) * $sc );
+			}
+			if ( $t['y'] > 0 ) {
+				$d->line( $t['x'] * $sc, $t['y'] * $sc, ( $t['x'] + $t['w'] ) * $sc, $t['y'] * $sc );
+			}
+		}
+		$v->drawImage( $d );
+		foreach ( $g['tiles'] as $t ) {
+			self::label( $v, (int) ( $t['x'] * $sc ) + 4, (int) ( $t['y'] * $sc ) + 4, $t['name'], 15 );
+		}
+		$head = $title . '   ' . $w . 'x' . $h . '   tiles ' . $g['cols'] . 'x' . $g['rows'];
+		$out  = self::frame( $v, 0, 26, $head );
+		$v->clear();
+		return self::jpeg_blob( $out, 82 );
+	}
+
+	/**
+	 * 1区画：元の大きさのまま切り出し、上と左に区画の中の割合（0〜100）の目盛りを付ける。
+	 *
+	 * @param array{name:string,x:int,y:int,w:int,h:int} $t
+	 */
+	private static function render_tile( \Imagick $im, array $t, string $title ): string {
+		$v   = $im->getImageRegion( $t['w'], $t['h'], $t['x'], $t['y'] );
+		$out = self::ruled( $v, 0.0, 100.0, 0.0, 100.0, $title . '   (x,y % inside this tile)' );
+		$v->clear();
+		return self::jpeg_blob( $out, 85 );
+	}
+
+	/**
+	 * 拡大：写真全体の割合で指定した所を切り出し、長辺 REGION_MAX まで広げる（4倍まで）。目盛りは写真全体の割合。
+	 *
+	 * @param array{x:int,y:int,w:int,h:int} $r
+	 */
+	private static function render_region( \Imagick $im, array $r, int $w, int $h, string $title ): string {
+		$v  = $im->getImageRegion( $r['w'], $r['h'], $r['x'], $r['y'] );
+		$sc = min( 4.0, self::REGION_MAX / max( $r['w'], $r['h'] ) );
+		if ( abs( $sc - 1.0 ) > 0.01 ) {
+			$v->resizeImage( (int) round( $r['w'] * $sc ), (int) round( $r['h'] * $sc ), $sc > 1 ? \Imagick::FILTER_TRIANGLE : \Imagick::FILTER_LANCZOS, 1 );
+		}
+		$out = self::ruled( $v, 100 * $r['x'] / $w, 100 * ( $r['x'] + $r['w'] ) / $w, 100 * $r['y'] / $h, 100 * ( $r['y'] + $r['h'] ) / $h, $title . '   (x,y % of whole photo)' );
+		$v->clear();
+		return self::jpeg_blob( $out, 85 );
+	}
+
+	/** 上と左に目盛りを付ける。 */
+	private static function ruled( \Imagick $v, float $x0, float $x1, float $y0, float $y1, string $title ): \Imagick {
+		$left = 34;
+		$top  = 44;
+		$out  = self::frame( $v, $left, $top, $title );
+		$w    = $v->getImageWidth();
+		$h    = $v->getImageHeight();
+		$d    = new \ImagickDraw();
+		$d->setStrokeColor( new \ImagickPixel( '#dddddd' ) );
+		$d->setStrokeWidth( 1 );
+		$sx = self::step( $x1 - $x0 );
+		for ( $p = ceil( $x0 / $sx ) * $sx; $p <= $x1 + 1e-6; $p += $sx ) {
+			$px = $left + ( $p - $x0 ) / max( 1e-6, $x1 - $x0 ) * ( $w - 1 );
+			$d->line( $px, $top - 8, $px, $top - 1 );
+		}
+		$sy = self::step( $y1 - $y0 );
+		for ( $p = ceil( $y0 / $sy ) * $sy; $p <= $y1 + 1e-6; $p += $sy ) {
+			$py = $top + ( $p - $y0 ) / max( 1e-6, $y1 - $y0 ) * ( $h - 1 );
+			$d->line( $left - 8, $py, $left - 1, $py );
+		}
+		$out->drawImage( $d );
+		for ( $p = ceil( $x0 / $sx ) * $sx; $p <= $x1 + 1e-6; $p += $sx ) {
+			$px = $left + ( $p - $x0 ) / max( 1e-6, $x1 - $x0 ) * ( $w - 1 );
+			self::text( $out, (int) max( $left - 4, min( $left + $w - 22, $px - 8 ) ), $top - 10, self::num( $p ), 11, '#ffffff' );
+		}
+		for ( $p = ceil( $y0 / $sy ) * $sy; $p <= $y1 + 1e-6; $p += $sy ) {
+			$py = $top + ( $p - $y0 ) / max( 1e-6, $y1 - $y0 ) * ( $h - 1 );
+			self::text( $out, 2, (int) min( $top + $h - 2, max( $top + 10, $py + 4 ) ), self::num( $p ), 11, '#ffffff' );
+		}
+		return $out;
+	}
+
+	/** 目盛りの間隔（5〜10本になるように）。 */
+	private static function step( float $span ): float {
+		foreach ( array( 1, 2, 5, 10, 20, 25 ) as $s ) {
+			if ( $span / $s <= 10 ) {
+				return (float) $s;
+			}
+		}
+		return 25.0;
+	}
+
+	private static function num( float $p ): string {
+		return (string) (int) round( $p );
+	}
+
+	/** 画像の周りに余白（左・上）と見出しを付けた新しい画像。 */
+	private static function frame( \Imagick $v, int $left, int $top, string $title ): \Imagick {
+		$out = new \Imagick();
+		$out->newImage( $v->getImageWidth() + $left, $v->getImageHeight() + $top, new \ImagickPixel( '#202020' ) );
+		$out->setImageColorspace( $v->getImageColorspace() );
+		$out->compositeImage( $v, \Imagick::COMPOSITE_OVER, $left, $top );
+		self::text( $out, 6, 17, $title, 13, '#ffd54a' );
+		return $out;
+	}
+
+	/** 黒い札つきの文字（区画の名前）。 */
+	private static function label( \Imagick $im, int $x, int $y, string $s, int $size ): void {
+		$d = new \ImagickDraw();
+		$d->setFillColor( new \ImagickPixel( 'rgba(0,0,0,0.65)' ) );
+		$d->rectangle( $x, $y, $x + (int) ( $size * 0.75 * strlen( $s ) ) + 8, $y + $size + 6 );
+		$im->drawImage( $d );
+		self::text( $im, $x + 4, $y + $size + 1, $s, $size, '#ffffff' );
+	}
+
+	private static function text( \Imagick $im, int $x, int $y, string $s, int $size, string $color ): void {
+		try {
+			$d = new \ImagickDraw();
+			$d->setFont( self::FONT );
+			$d->setFontSize( $size );
+			$d->setFillColor( new \ImagickPixel( $color ) );
+			$d->annotation( $x, $y, $s );
+			$im->drawImage( $d );
+		} catch ( \ImagickException $e ) {
+			unset( $e ); // 字体がないサイトでは文字なし（線と目盛りは出る）。
+		}
+	}
+
+	// ---- 計算 -------------------------------------------------------------------------
+
+	/**
+	 * 縦横比に合わせて四角を縮める（中心はそのまま）。aspect は「4:3」の形。空なら変えない。
+	 *
+	 * @param array{x:int,y:int,w:int,h:int} $r
+	 * @return array{x:int,y:int,w:int,h:int}
+	 */
+	public static function fit_aspect( array $r, string $aspect ): array {
+		if ( ! preg_match( '/^(\d{1,2}):(\d{1,2})$/', trim( $aspect ), $m ) || 0 === (int) $m[1] || 0 === (int) $m[2] ) {
+			return $r;
+		}
+		$ratio = (int) $m[1] / (int) $m[2];
+		$w     = $r['w'];
+		$h     = $r['h'];
+		if ( $w / $h > $ratio ) {
+			$w = (int) round( $h * $ratio );
+		} else {
+			$h = (int) round( $w / $ratio );
+		}
+		return array(
+			'x' => $r['x'] + intdiv( $r['w'] - $w, 2 ),
+			'y' => $r['y'] + intdiv( $r['h'] - $h, 2 ),
+			'w' => $w,
+			'h' => $h,
+		);
+	}
+
+	/**
+	 * 直したことを当てた後の大きさ（取り消しのとき）。
+	 *
+	 * @return array{w:int,h:int}
+	 */
+	private static function geom_after( array $state ): array {
+		$g = $state['base'];
+		foreach ( $state['ops'] as $o ) {
+			if ( 'crop' === $o['op'] ) {
+				$g = array(
+					'w' => (int) $o['w'],
+					'h' => (int) $o['h'],
+				);
+			} elseif ( 'rotate' === $o['op'] && 180 !== (int) $o['deg'] ) {
+				$g = array(
+					'w' => $g['h'],
+					'h' => $g['w'],
+				);
+			}
+		}
+		return $g;
+	}
+
+	/**
+	 * AI に返す作業場所の様子。
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function summary( array $state ): array {
+		$g    = PhotoGeometry::grid( (int) $state['geom']['w'], (int) $state['geom']['h'] );
+		$left = array();
+		foreach ( $g['tiles'] as $t ) {
+			if ( empty( $state['tiles_viewed'][ $t['name'] ] ) ) {
+				$left[] = $t['name'];
+			}
+		}
+		$masks = 0;
+		foreach ( $state['ops'] as $o ) {
+			$masks += 'mask' === $o['op'] ? 1 : 0;
+		}
+		return array(
+			'stage_id'          => (string) $state['id'],
+			'version'           => (int) $state['version'],
+			'width'             => (int) $state['geom']['w'],
+			'height'            => (int) $state['geom']['h'],
+			'orientation'       => $state['geom']['h'] > $state['geom']['w'] ? 'portrait' : 'landscape',
+			'source'            => array(
+				'url'           => (string) $state['source']['url'],
+				'attachment_id' => (int) $state['source']['attachment_id'],
+				'width'         => (int) $state['source']['width'],
+				'height'        => (int) $state['source']['height'],
+			),
+			'tiles'             => array_column( $g['tiles'], 'name' ),
+			'grid'              => $g['cols'] . 'x' . $g['rows'],
+			'masks'             => $masks,
+			'develop'           => PhotoTone::shown( $state['develop'] ),
+			'viewed_all_latest' => (int) $state['viewed_all'] === (int) $state['version'],
+			'tiles_not_viewed'  => $left,
+		);
+	}
+
+	// ---- 保存場所 ---------------------------------------------------------------------
+
+	/** @throws DomainError */
+	private static function assert_available(): void {
+		if ( ! self::available() ) {
+			throw new DomainError( 'PHOTO-001', 'imagick not available', false, 'このサイトのサーバーでは写真を加工できません（Imagick がない）' );
+		}
+	}
+
+	/** @throws DomainError */
+	private static function assert_open( array $state ): void {
+		if ( (int) $state['registered'] > 0 ) {
+			throw new DomainError( 'PHOTO-002', 'already registered', false, 'この写真はもう登録しました（attachment_id ' . (int) $state['registered'] . '）。直すときは stage-photo に attachment_id を渡して置き直してください' );
+		}
+	}
+
+	private static function root(): string {
+		$up   = wp_upload_dir( null, false );
+		$root = rtrim( (string) $up['basedir'], '/' ) . '/' . self::DIR;
+		if ( ! is_dir( $root ) ) {
+			wp_mkdir_p( $root );
+		}
+		if ( ! is_file( $root . '/.htaccess' ) ) {
+			file_put_contents( $root . '/.htaccess', "Require all denied\nDeny from all\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+		if ( ! is_file( $root . '/index.php' ) ) {
+			file_put_contents( $root . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+		return $root;
+	}
+
+	private static function user_dir( int $user ): string {
+		$d = self::root() . '/u' . $user;
+		if ( ! is_dir( $d ) ) {
+			wp_mkdir_p( $d );
+		}
+		return $d;
+	}
+
+	private static function count_for( int $user ): int {
+		$n = 0;
+		foreach ( (array) glob( self::user_dir( $user ) . '/*', GLOB_ONLYDIR ) as $d ) {
+			$s = self::load_state_file( (string) $d );
+			$n += ( null !== $s && 0 === (int) $s['registered'] ) ? 1 : 0;
+		}
+		return $n;
+	}
+
+	/**
+	 * 作業場所を固めて（ほかの呼び出しと重ならないように）処理する。
+	 *
+	 * @param callable(string,array):array $fn
+	 * @return array<string,mixed>
+	 * @throws DomainError
+	 */
+	private static function locked( string $id, callable $fn ): array {
+		if ( 1 !== preg_match( '/^[0-9a-f]{24}$/', $id ) ) {
+			throw new DomainError( 'PHOTO-002', 'bad stage id', false, 'stage_id が違います（stage-photo の返事の stage_id を使ってください）' );
+		}
+		$dir = self::user_dir( get_current_user_id() ) . '/' . $id;
+		if ( ! is_dir( $dir ) ) {
+			throw new DomainError( 'PHOTO-002', 'stage not found', false, 'その作業場所は見つかりません（24時間で消えます）。stage-photo からやり直してください' );
+		}
+		$fh = fopen( $dir . '/lock', 'c' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		if ( false === $fh || ! flock( $fh, LOCK_EX ) ) {
+			throw new DomainError( 'PHOTO-001', 'lock failed', true );
+		}
+		try {
+			$state = self::load_state_file( $dir );
+			if ( null === $state || (int) $state['user'] !== get_current_user_id() ) {
+				throw new DomainError( 'PHOTO-002', 'state missing', false, 'その作業場所は見つかりません。stage-photo からやり直してください' );
+			}
+			if ( 0 === (int) $state['registered'] && ! is_file( $dir . '/base.jpg' ) ) {
+				throw new DomainError( 'PHOTO-002', 'base missing', false, 'その作業場所の写真が見つかりません。stage-photo からやり直してください' );
+			}
+			return $fn( $dir, $state );
+		} catch ( \ImagickException $e ) {
+			throw new DomainError( 'PHOTO-001', 'imagick: ' . mb_substr( $e->getMessage(), 0, 120 ), true, '写真の加工に失敗しました。もう一度試してください' );
+		} finally {
+			flock( $fh, LOCK_UN );
+			fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		}
+	}
+
+	/** @return array<string,mixed>|null */
+	private static function load_state_file( string $dir ): ?array {
+		$raw = is_file( $dir . '/state.json' ) ? (string) file_get_contents( $dir . '/state.json' ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$s   = json_decode( $raw, true );
+		return is_array( $s ) && isset( $s['id'], $s['user'], $s['version'] ) ? $s : null;
+	}
+
+	private static function save_state( string $dir, array $state ): void {
+		$state['updated'] = time();
+		file_put_contents( $dir . '/state.json.tmp', (string) wp_json_encode( $state ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		rename( $dir . '/state.json.tmp', $dir . '/state.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+	}
+
+	private static function read( string $file ): \Imagick {
+		$im = new \Imagick( $file );
+		$im->setImagePage( 0, 0, 0, 0 );
+		return $im;
+	}
+
+	private static function write_jpeg( \Imagick $im, string $file, int $q ): void {
+		$im->setImageFormat( 'jpeg' );
+		$im->setImageCompressionQuality( $q );
+		$im->stripImage();
+		$im->writeImage( $file );
+	}
+
+	private static function jpeg_blob( \Imagick $im, int $q ): string {
+		$im->setImageFormat( 'jpeg' );
+		$im->setImageCompressionQuality( $q );
+		$im->stripImage();
+		$b = $im->getImageBlob();
+		$im->clear();
+		return $b;
+	}
+
+	/** 24時間たった作業場所を消す（リクエストのついでに。10分に1回）。 */
+	public static function maybe_purge( bool $force = false ): int {
+		$last = (int) get_option( self::PURGE_OPTION, 0 );
+		if ( ! $force && time() - $last < 600 ) {
+			return 0;
+		}
+		update_option( self::PURGE_OPTION, time(), false );
+		$n = 0;
+		foreach ( (array) glob( self::root() . '/u*/*', GLOB_ONLYDIR ) as $d ) {
+			$s    = self::load_state_file( (string) $d );
+			$time = null !== $s ? (int) ( $s['updated'] ?? $s['created'] ?? 0 ) : (int) filemtime( (string) $d );
+			if ( time() - $time > self::TTL ) {
+				self::rrmdir( (string) $d );
+				++$n;
+			}
+		}
+		return $n;
+	}
+
+	/** 作業場所を全部消す（プラグインの削除・試験の片付け）。 */
+	public static function purge_all(): void {
+		$up = wp_upload_dir( null, false );
+		self::rrmdir( rtrim( (string) $up['basedir'], '/' ) . '/' . self::DIR );
+	}
+
+	private static function rrmdir( string $dir ): void {
+		if ( ! is_dir( $dir ) || false === strpos( $dir, self::DIR ) ) {
+			return;
+		}
+		foreach ( (array) scandir( $dir ) as $f ) {
+			if ( '.' === $f || '..' === $f ) {
+				continue;
+			}
+			$p = $dir . '/' . $f;
+			if ( is_dir( $p ) && ! is_link( $p ) ) {
+				self::rrmdir( $p );
+			} else {
+				@unlink( $p ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink
+			}
+		}
+		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+	}
+}

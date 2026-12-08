@@ -5,8 +5,8 @@
  * - MCP の入口の URL で、X-Ship-MCP-Token ヘッダー（または Authorization: Bearer smcp_…）があるときだけ働く。
  *   X-Ship-MCP-Token を使えば、サーバーの Basic 認証（Authorization ヘッダー）とぶつからない。
  * - HTTPS のほか、設定（token_http）が有効なら HTTP でも受け付ける（公開前の確認用 URL のため。公開時はプラグインごと外す）。
- * - 成功したら、そのトークンのユーザーとして扱う（署名・Application Password より先：優先度 14）。失敗したら 401。
- * - OAuth のアクセストークン（Authorization: Bearer smcpo_…）も、ここで確かめる（OAuth::verify_access）。
+ * - 成功したら、そのトークンのユーザーとして扱う（優先度 14）。失敗したら 401。
+ * - 0.9.36 から、つなぎ方はトークンだけ（Claude デスクトップアプリの拡張機能も、中でトークンを送る）。
  *
  * @package ShipContentMcp
  */
@@ -42,7 +42,7 @@ final class TokenAuth {
 		if ( '' === $auth ) {
 			$auth = self::server( 'REDIRECT_HTTP_AUTHORIZATION' );
 		}
-		return 1 === preg_match( '/^Bearer\s+(smcpo?_\S+)$/i', $auth, $m ) ? $m[1] : '';
+		return 1 === preg_match( '/^Bearer\s+(smcp_\S+)$/i', $auth, $m ) ? $m[1] : '';
 	}
 
 	/**
@@ -61,11 +61,8 @@ final class TokenAuth {
 			return $user_id;
 		}
 		$settings = Settings::get();
-		if ( str_starts_with( $token, OAuth::ACCESS_PREFIX ) ) {
-			return self::determine_oauth( $token, $settings, $user_id );
-		}
-		$reason = '';
-		if ( ! $settings['enabled'] || ! $settings['auth_token'] ) {
+		$reason   = '';
+		if ( ! $settings['enabled'] ) {
 			$reason = 'token_disabled';
 		} elseif ( ! is_ssl() && ! $settings['token_http'] ) {
 			$reason = 'token_http_disabled';
@@ -97,51 +94,6 @@ final class TokenAuth {
 	}
 
 	/**
-	 * OAuth のアクセストークン。
-	 *
-	 * @param array<string,mixed> $settings
-	 * @param int|false           $user_id
-	 * @return int|false
-	 */
-	private static function determine_oauth( string $token, array $settings, $user_id ) {
-		$reason = '';
-		if ( ! $settings['enabled'] || ! $settings['auth_oauth'] ) {
-			$reason = 'oauth_disabled';
-		} elseif ( ! is_ssl() && ! $settings['token_http'] ) {
-			$reason = 'token_http_disabled';
-		} else {
-			$r = OAuth::verify_access( $token );
-			if ( is_array( $r ) ) {
-				self::$state = array( 'user_id' => $r['user_id'] );
-				RequestContext::set_oauth( $r['key_id'] );
-				return $r['user_id'];
-			}
-			$reason = $r;
-		}
-		self::$state = array(
-			'error' => $reason,
-			'oauth' => true,
-		);
-		AuditLog::write(
-			'auth',
-			'denied',
-			'MCP-002',
-			'oauth: ' . $reason,
-			array(
-				'key_id'  => '',
-				'user_id' => 0,
-				'auth'    => 'oauth',
-			)
-		);
-		return $user_id;
-	}
-
-	/** OAuth のアクセストークンが使えなかったか（401 に invalid_token を付けるため）。 */
-	public static function oauth_failed(): bool {
-		return null !== self::$state && ! empty( self::$state['oauth'] ) && isset( self::$state['error'] );
-	}
-
-	/**
 	 * @param mixed $result
 	 * @return mixed
 	 */
@@ -150,10 +102,12 @@ final class TokenAuth {
 			return $result;
 		}
 		if ( isset( self::$state['error'] ) ) {
-			$msg = 'token_http_disabled' === self::$state['error'] ? '認証に失敗しました（MCP-002：このサイトは HTTP ではトークンを受け付けません。https:// の入口を使ってください）' : '認証に失敗しました（MCP-002）';
-			if ( ! empty( self::$state['oauth'] ) && 'token_http_disabled' !== self::$state['error'] ) {
-				$msg = '認証に失敗しました（MCP-002：接続の期限が切れたか、止められています。AI でログインし直すか、管理者に新しい招待コードをもらってください）';
-			}
+			$msg = match ( self::$state['error'] ) {
+				'token_http_disabled' => '認証に失敗しました（MCP-002：このサイトは HTTP ではトークンを受け付けません。https:// の入口を使ってください）',
+				'revoked'             => '認証に失敗しました（MCP-002：このトークンは止められています。管理者に新しいトークンをもらってください）',
+				'token_disabled'      => '認証に失敗しました（MCP-002：このサイトの MCP は止まっています。管理者に伝えてください）',
+				default               => '認証に失敗しました（MCP-002：トークンが違います。管理者から届いたトークンを、前後の空白なしで入れ直してください）',
+			};
 			return new \WP_Error( 'ship_content_mcp_auth', $msg, array( 'status' => 401 ) );
 		}
 		return true;

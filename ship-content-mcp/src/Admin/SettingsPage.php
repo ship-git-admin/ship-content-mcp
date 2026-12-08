@@ -4,7 +4,7 @@
  *
  * タブ：基本設定 / 制作方針 / 接続 / 診断 / 記録 / 使い方（管理者向け） / 使い方（制作担当者向け）
  * - 保存はすべて admin-post.php（nonce と manage_options を確かめる）。
- * - 秘密（端末の秘密鍵・パスワード・サイトの秘密鍵）は、受け取らない・表示しない。
+ * - トークンは発行した直後の画面にだけ出す（サイトにはハッシュだけ）。Basic 認証のパスワードは保存しない。
  * - ACF の項目ごとの設定画面は作らない（制作方針は自由記述）。
  *
  * @package ShipContentMcp
@@ -22,10 +22,8 @@ use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\AuditLog;
-use ShipContentMcp\Security\ConnectionCode;
+use ShipContentMcp\Security\ConnectionInfo;
 use ShipContentMcp\Security\DeviceKeys;
-use ShipContentMcp\Security\OAuth;
-use ShipContentMcp\Security\SiteKey;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -45,7 +43,7 @@ final class SettingsPage {
 
 	public static function hooks(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
-		foreach ( array( 'save_settings', 'save_policies', 'add_key', 'revoke_key', 'prelaunch' ) as $action ) {
+		foreach ( array( 'save_settings', 'save_policies', 'revoke_key', 'prelaunch' ) as $action ) {
 			add_action( 'admin_post_ship_content_mcp_' . $action, array( self::class, 'handle_' . $action ) );
 		}
 		add_action( 'admin_notices', array( self::class, 'dependency_notice' ) );
@@ -121,13 +119,7 @@ final class SettingsPage {
 		}
 		echo '</tbody></table><p class="description">最初は works だけを使います。「未検証」は読み取りだけ。「試験中」で下書きの保存を試し（作った下書きに試験の印が付き、WP-CLI の cleanup-tests で片付けられます）、実機の試験に合格したら「試験合格」にしてください。「試験合格」「稼働」にしたときの入力欄（ACF）の構造を記録し、その後に構造が変わったら、AI と「診断」に知らせます（「入力欄が変わったら書き込みを止める」を入にしたときは、確かめ直すまで止めます）。</p></td></tr>';
 		self::checkbox_row( 'reject_privileged', '権限の強いユーザーを拒否する', $s['reject_privileged'], '投稿の編集・公開・アップロード・設定変更などの権限を持つユーザーは、MCP で使えません（推奨）。制作担当者には「' . Consts::ROLE_LABEL . '」のユーザーを使ってください。' );
-		self::checkbox_row( 'auth_oauth', 'ブラウザで許可してつなぐ（OAuth）', $s['auth_oauth'], '「接続」タブで発行した招待コードを、制作担当者がブラウザの「接続の許可」の画面に入れて許可します。秘密が AI の会話に入りません（おすすめ）。' );
-		echo '<tr><th scope="row">招待コード・接続の期限</th><td>招待コードは <input type="number" name="oauth_invite_days" min="1" max="90" value="' . esc_attr( (string) $s['oauth_invite_days'] ) . '" class="small-text"> 日以内に1回だけ使える。許可した接続の期限は、初期 <input type="number" name="oauth_grant_days" min="1" max="365" value="' . esc_attr( (string) $s['oauth_grant_days'] ) . '" class="small-text"> 日（招待コードを発行するときに選び直せる。切れたら、新しい招待コードで許可し直す）。</td></tr>';
-		self::checkbox_row( 'oauth_remote_clients', 'Web 版の AI からの接続も許す', $s['oauth_remote_clients'], 'Claude のアプリ（デスクトップ・Web 版）のカスタムコネクタなど、AI の会社のサーバーからつなぐものです（https のサイトだけ。http の確認用 URL には、AI の会社のサーバーからはつなげません）。オフの間は、制作担当者のパソコンの中で動く AI（Claude Code・Codex・ChatGPT のアプリ・Antigravity など）だけがつなげます。オンにすると、人から送られた許可のリンクで招待コードを入れてしまったときに、その人の AI がつながるおそれが増えます。' );
-		self::checkbox_row( 'auth_token', 'トークンで認証する', $s['auth_token'], '「接続」タブで発行したトークンを、Claude Code・Codex などの MCP の設定に入れるだけでつながります（いちばん簡単）。' );
 		self::checkbox_row( 'token_http', 'トークンを HTTP でも受け付ける', $s['token_http'], '公開前の確認用 URL（HTTP）で使うためです。HTTP ではトークンが暗号化されずに流れるので、公開するときはこのプラグインごと外してください（「接続」タブの「公開の前に片付ける」）。' );
-		self::checkbox_row( 'auth_signature', '端末の署名で認証する', $s['auth_signature'], 'パスワードを通信に乗せません。HTTP の動作確認URLや、Basic 認証のあるサイトでも使えます。' );
-		self::checkbox_row( 'auth_app_password', 'Application Password で認証する', $s['auth_app_password'], 'HTTPS のサイトだけで使えます（WordPress の決まり）。' );
 		echo '<tr><th scope="row"><label for="scm-max">写真の上限</label></th><td><input id="scm-max" type="number" name="media_max_mb" min="1" max="100" value="' . esc_attr( (string) $s['media_max_mb'] ) . '" class="small-text"> MB<p class="description">写真は JPEG・PNG・WebP だけ受け付けます（URL からの取得はしません）。</p></td></tr>';
 		self::checkbox_row( 'structure_strict', '入力欄が変わったら書き込みを止める', $s['structure_strict'], '「試験合格」「稼働」の投稿タイプで、ACF の入力欄の構造が、確かめた後に変わったら、確かめ直すまで AI の書き込みを止めます。切（初期）なら止めずに、AI と「診断」に知らせます（AI は保存のたびに今の構造で確かめるので、形の合わない値は入りません）。' );
 		self::checkbox_row( 'allow_add_terms', 'AI が分類の語を足せる', $s['allow_add_terms'], '記事に合う分類の語（エリアの地名など）がないとき、AI が語を足せます（見出しになる親の語も）。同じ語は作らず、似た語があれば AI が制作担当者に確かめます。公開されない分類（システムタグなど）には足しません。テーマによっては、記事が公開される前でもサイトの絞り込みに出ます（親の語は特に）。' );
@@ -182,37 +174,31 @@ final class SettingsPage {
 				'number'     => 200,
 			)
 		);
+		$pm_help = admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help_pm' );
 
-		self::invite_section( $users, $endpoint );
+		echo '<div style="max-width:960px;background:#fff;border:1px solid #c3c4c7;border-left:4px solid #2271b1;padding:10px 16px;margin:16px 0">';
+		echo '<p style="margin:.4em 0"><strong>つなぎ方は1つです。</strong>ここでトークンを発行し、「入口の URL」と「トークン」を制作担当者に送ります。制作担当者は、自分の AI のアプリの設定にその2つを入れるだけでつながります（Claude のアプリは、下の拡張機能のファイルを入れて、トークンを貼ります）。</p>';
+		echo '<p style="margin:.4em 0">アプリごとの入れ方（どこを開いて、どの欄に何を入れるか）は、<a href="' . esc_url( $pm_help ) . '">「使い方（制作担当者向け）」</a>に図つきで載っています。印刷・PDF にして一緒に渡せます。</p>';
+		echo '</div>';
+
 		self::token_section( $users, $endpoint );
+		self::extension_section( $endpoint );
 
-		$kinds = array(
-			'invite' => '招待コード',
-			'oauth'  => 'ブラウザで許可した接続',
-			'token'  => 'トークン',
-			'key'    => '端末の鍵',
-		);
-		echo '<h2>発行した招待コード・接続・トークン・鍵</h2><table class="widefat striped"><thead><tr><th>種類</th><th>鍵 ID</th><th>ユーザー</th><th>名前</th><th>発行</th><th>最後に使った日時</th><th>状態</th><th></th></tr></thead><tbody>';
+		echo '<h2>発行したトークン</h2><table class="widefat striped"><thead><tr><th>鍵 ID</th><th>ユーザー</th><th>名前</th><th>発行</th><th>最後に使った日時</th><th>状態</th><th></th></tr></thead><tbody>';
 		foreach ( DeviceKeys::all() as $row ) {
-			$user    = get_userdata( (int) $row['user_id'] );
-			$kind    = OAuth::kind( $row );
-			$expired = OAuth::expired( $row );
-			$until   = '' !== (string) ( $row['expires_at'] ?? '' ) ? self::local_time( (string) $row['expires_at'] ) : '';
+			$user     = get_userdata( (int) $row['user_id'] );
+			$is_token = DeviceKeys::is_token( $row );
 			if ( ! empty( $row['revoked_at'] ) ) {
 				$state = '止めた（' . self::local_time( (string) $row['revoked_at'] ) . '）';
-			} elseif ( 'invite' === $kind ) {
-				$state = $expired ? '期限切れ（使われなかった）' : '未使用（' . $until . ' まで。許可したら ' . OAuth::grant_label( OAuth::grant_days( (int) ( $row['grant_days'] ?? 0 ) ) ) . '）';
-			} elseif ( 'oauth' === $kind ) {
-				$state = $expired ? '期限切れ（' . $until . '）' : ( '' === $until ? '有効（無期限。止めるまで）' : '有効（' . $until . ' まで）' );
 			} else {
-				$state = '有効';
+				$state = $is_token ? '有効' : '使えません（0.9.35 までのつなぎ方）';
 			}
-			$name = (string) $row['label'] . ( '' !== (string) ( $row['client'] ?? '' ) ? '（' . (string) $row['client'] . '）' : '' );
-			echo '<tr><td>' . esc_html( $kinds[ $kind ] ) . '</td><td><code>' . esc_html( (string) $row['key_id'] ) . '</code></td><td>' . esc_html( $user ? $user->user_login : '（削除されたユーザー）' ) . '</td><td>' . esc_html( $name ) . '</td>';
+			$name = (string) $row['label'] . ( $is_token ? '' : '（古いつなぎ方' . ( '' !== (string) ( $row['client'] ?? '' ) ? '・' . (string) $row['client'] : '' ) . '）' );
+			echo '<tr><td><code>' . esc_html( (string) $row['key_id'] ) . '</code></td><td>' . esc_html( $user ? $user->user_login : '（削除されたユーザー）' ) . '</td><td>' . esc_html( $name ) . '</td>';
 			echo '<td>' . esc_html( self::local_time( (string) $row['created_at'] ) ) . '</td><td>' . esc_html( self::local_time( (string) ( $row['last_used_at'] ?? '' ) ) ) . '</td>';
 			echo '<td>' . esc_html( $state ) . '</td><td>';
-			if ( empty( $row['revoked_at'] ) && ! $expired ) {
-				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'止めます。これを使っている AI からは接続できなくなります。\');">';
+			if ( empty( $row['revoked_at'] ) ) {
+				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'止めます。このトークンを入れた AI からは接続できなくなります。\');">';
 				wp_nonce_field( 'ship_content_mcp_revoke_key' );
 				echo '<input type="hidden" name="action" value="ship_content_mcp_revoke_key"><input type="hidden" name="key_id" value="' . esc_attr( (string) $row['key_id'] ) . '">';
 				submit_button( '止める', 'delete small', 'submit', false );
@@ -221,46 +207,15 @@ final class SettingsPage {
 			echo '</td></tr>';
 		}
 		echo '</tbody></table>';
+		echo '<p class="description">「最後に使った日時」は、AI がつないだときに更新されます（60秒おき）。つながったかを確かめるときに見てください。</p>';
 
 		echo '<h2>公開の前に片付ける</h2>';
-		echo '<p>この仕組みは、公開前（制作中）に使う前提です。サイトを公開するときは、次の2つを行ってください。</p><ol><li>下の「すべて止めて、MCP を止める」を押す（発行したトークン・鍵をすべて止め、MCP の入口をなくします）。</li><li>「プラグイン」の画面で「Ship Content MCP」と「MCP Adapter」を無効にして削除する（このプラグインの設定・記録も消えます。作った下書きと写真は残ります）。</li></ol>';
-		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'発行したトークン・鍵をすべて止め、MCP を止めます。よろしいですか？\');">';
+		echo '<p>この仕組みは、公開前（制作中）に使う前提です。サイトを公開するときは、次の2つを行ってください。</p><ol><li>下の「すべて止めて、MCP を止める」を押す（発行したトークンをすべて止め、MCP の入口をなくします）。</li><li>「プラグイン」の画面で「Ship Content MCP」と「MCP Adapter」を無効にして削除する（このプラグインの設定・記録も消えます。作った下書きと写真は残ります）。</li></ol>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'発行したトークンをすべて止め、MCP を止めます。よろしいですか？\');">';
 		wp_nonce_field( 'ship_content_mcp_prelaunch' );
 		echo '<input type="hidden" name="action" value="ship_content_mcp_prelaunch">';
 		submit_button( 'すべて止めて、MCP を止める', 'delete', 'submit', false );
 		echo ' <a class="button" href="' . esc_url( admin_url( 'plugins.php' ) ) . '">プラグインの画面へ</a></form>';
-
-		echo '<details style="margin-top:2em"><summary style="cursor:pointer;font-weight:600">ほかのつなぎ方（接続コード・端末の公開鍵。ふだんは使いません）</summary>';
-		echo '<h3>接続の情報（中継プログラムに設定する）</h3><table class="form-table" role="presentation">';
-		echo '<tr><th>MCP の入口</th><td><code>' . esc_html( $endpoint ) . '</code></td></tr>';
-		echo '<tr><th>サイトの公開鍵</th><td><code style="word-break:break-all">' . esc_html( SiteKey::public_b64() ) . '</code><p class="description">応答が本当にこのサイトから来たかを、中継プログラムが確かめるための鍵です（秘密ではありません）。指紋 ' . esc_html( SiteKey::fingerprint() ) . '</p></td></tr>';
-		echo '</table>';
-		$new_key = isset( $_GET['scm_key'] ) ? sanitize_key( wp_unslash( $_GET['scm_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( '' !== $new_key && DeviceKeys::find( $new_key ) ) {
-			$lines = array(
-				'SHIP_MCP_URL=' . $endpoint,
-				'SHIP_MCP_KEY_ID=' . $new_key,
-				'SHIP_MCP_KEY_FILE=（端末の秘密鍵のファイル）',
-				'SHIP_MCP_SERVER_KEY=' . SiteKey::public_b64(),
-				'SHIP_MCP_BASIC_AUTH=（サーバーの Basic 認証がある場合だけ。ID:パスワード）',
-			);
-			echo '<div class="notice notice-success inline"><p>登録しました。制作担当者の中継プログラムに、次の値を設定してください（秘密鍵とパスワードは、ここには表示しません）。</p><pre style="white-space:pre-wrap">' . esc_html( implode( "\n", $lines ) ) . '</pre></div>';
-		}
-		self::issue_section( $users, $endpoint );
-		echo '<h3>端末の公開鍵を登録する（鍵を制作担当者のパソコンで作る方式）</h3>';
-		echo '<p class="description">制作担当者が中継プログラムの keygen で鍵を作り、公開鍵を送ってくる場合に使います。秘密が制作担当者のパソコンから一度も出ない、いちばん堅い方式です。</p>';
-		if ( array() !== $users ) {
-			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
-			wp_nonce_field( 'ship_content_mcp_add_key' );
-			echo '<input type="hidden" name="action" value="ship_content_mcp_add_key"><table class="form-table" role="presentation">';
-			echo '<tr><th><label for="scm-user">ユーザー</label></th><td>' . self::user_select( 'scm-user', 'user_id', $users, false ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- user_select でエスケープ済み
-			echo '<tr><th><label for="scm-label">端末の名前</label></th><td><input id="scm-label" name="label" class="regular-text" maxlength="100" placeholder="例：山田 MacBook"></td></tr>';
-			echo '<tr><th><label for="scm-pub">公開鍵</label></th><td><input id="scm-pub" name="public_key" class="large-text code" maxlength="64" placeholder="中継プログラムの keygen が表示した「公開鍵」"><p class="description">秘密鍵は貼らないでください（受け付けません）。端末ごとに別の鍵を登録します。</p></td></tr>';
-			echo '</table>';
-			submit_button( '登録する' );
-			echo '</form>';
-		}
-		echo '</details>';
 	}
 
 	/**
@@ -314,97 +269,13 @@ final class SettingsPage {
 	}
 
 	/**
-	 * 招待コードの発行（ブラウザで許可する接続：OAuth）。コードは POST の応答にだけ出す。
-	 *
-	 * @param list<\WP_User> $users
-	 */
-	private static function invite_section( array $users, string $endpoint ): void {
-		$s = Settings::get();
-		echo '<h2>招待コードを発行する（ブラウザで許可する接続・おすすめ）</h2>';
-		echo '<p>制作担当者は、自分の AI のアプリ（Claude のアプリ・Claude Code・ChatGPT のアプリ（Codex）・Antigravity）の設定に「入口の URL」を登録して「接続」を押します。ブラウザに「接続の許可」の画面が開くので、そこに招待コードを入れて「許可する」を押せばつながります（MCP の標準のつなぎ方です。秘密は AI の会話に入りません）。アプリごとの手順（どこを開いて何を入れるか）は<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help_pm' ) ) . '">「使い方（制作担当者向け）」</a>のタブにあります（印刷・PDF にして制作担当者に渡せます）。招待コードは ' . esc_html( (string) $s['oauth_invite_days'] ) . ' 日以内に1回だけ使えます。許可した接続の期限は、下の「接続の期限」で選びます（初期 ' . esc_html( OAuth::grant_label( OAuth::grant_days() ) ) . '。初期値は「基本設定」で変えられます）。制作担当者1人のパソコン1台ごとに1つ発行してください。管理者の手順は<a href="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=help' ) ) . '">「使い方（管理者向け）」</a>にあります。</p>';
-		if ( ! $s['auth_oauth'] ) {
-			echo '<div class="notice notice-warning inline"><p>「基本設定」で「ブラウザで許可してつなぐ（OAuth）」が止まっています。</p></div>';
-		}
-		$result = null;
-		$error  = '';
-		if ( 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' ) && isset( $_POST['scm_invite'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- 下の guard で確認
-			self::guard( 'ship_content_mcp_issue_invite' );
-			// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() で確認済み
-			$once_token = isset( $_POST['issue_token'] ) ? sanitize_key( wp_unslash( $_POST['issue_token'] ) ) : '';
-			$who        = isset( $_POST['user_id'] ) ? sanitize_key( wp_unslash( $_POST['user_id'] ) ) : '';
-			$label      = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
-			$url        = isset( $_POST['url'] ) ? esc_url_raw( wp_unslash( $_POST['url'] ), array( 'http', 'https' ) ) : '';
-			$grant      = isset( $_POST['grant_days'] ) ? absint( wp_unslash( $_POST['grant_days'] ) ) : 0;
-			// phpcs:enable
-			$grant = isset( OAuth::grant_choices()[ $grant ] ) ? $grant : OAuth::grant_days();
-			$once  = 'ship_content_mcp_issued_' . md5( 'invite' . $once_token );
-			$norm = ConnectionCode::normalize_url( '' === trim( $url ) ? $endpoint : $url, $endpoint );
-			if ( '' === $once_token || false !== get_transient( $once ) ) {
-				$error = 'このフォームからは発行済みです（再読み込みでは発行しません）。もう一度発行するときは、「接続」タブを開き直してください。';
-			} elseif ( '' === $norm ) {
-				$error = '入口の URL が違います（http:// か https:// で始め、「/wp-json/…」の部分は変えないでください）';
-			} else {
-				set_transient( $once, 1, DAY_IN_SECONDS );
-				try {
-					$user_id = 'new' === $who ? self::create_operator_user() : absint( $who );
-					if ( '' !== AccessGate::user_problem( $user_id ) ) {
-						throw new \InvalidArgumentException( 'このユーザーは MCP を使えません（専用の権限がない、または権限が強すぎます）' );
-					}
-					$issued = OAuth::issue_invite( $user_id, $label, get_current_user_id(), null, $grant );
-					AuditLog::write( 'admin', 'ok', '', 'invite issued for user #' . $user_id . ' grant ' . $issued['grant_days'] . 'd', array( 'key_id' => $issued['key_id'] ) );
-					$result = $issued + array(
-						'url'  => $norm,
-						'name' => 'ship-' . ConnectionCode::default_name( $norm ),
-					);
-				} catch ( \InvalidArgumentException $e ) {
-					$error = $e->getMessage();
-				}
-			}
-		}
-		if ( '' !== $error ) {
-			echo '<div class="notice notice-error inline"><p>' . esc_html( $error ) . '</p></div>';
-		}
-		if ( is_array( $result ) ) {
-			echo '<div class="notice notice-success inline" style="padding:12px 16px">';
-			$is_http = OAuth::is_http_url( (string) $result['url'] );
-			echo '<p><strong>発行しました（鍵 ID ' . esc_html( $result['key_id'] ) . '）。この画面を閉じると、招待コードは二度と表示されません。</strong>下の2つを制作担当者に送ってください。</p>';
-			self::copy_box( 'scm-i-url', '① 入口の URL：制作担当者が AI のアプリの設定に登録します（秘密は入っていません）', (string) $result['url'], 1 );
-			self::copy_box( 'scm-i-code', '② 招待コード：制作担当者は、アプリで「接続」を押すと開くブラウザの「接続の許可」の画面に入れます（AI の会話には貼りません）。' . self::local_time( $result['expires_at'] ) . ' まで・1回だけ', $result['code'], 1 );
-			echo '<p><strong>接続の期限：</strong>' . ( OAuth::GRANT_UNLIMITED === (int) $result['grant_days'] ? '無期限（一覧で「止める」を押すか、公開の前に片付けるまで使えます）。' : '制作担当者が許可した日から ' . esc_html( OAuth::grant_label( (int) $result['grant_days'] ) ) . '。切れたら、新しい招待コードを発行して送ります。' ) . '</p>';
-			echo '<p class="description" style="margin-top:12px">アプリごとの手順は「使い方（制作担当者向け）」の 4. にあります（Claude のアプリ・Claude Code・ChatGPT のアプリ（Codex）・Antigravity）。印刷・PDF にして、①②と一緒に渡してください。</p>';
-			if ( $is_http ) {
-				echo '<p class="description"><strong>この入口は http です。</strong>ChatGPT のアプリ（Codex）・Antigravity はこのままつながります。Claude のアプリ（デスクトップ・Web 版のチャット）は http の入口にはつなげません。Claude Code を使う制作担当者には、招待コードではなく、下の「トークンを発行する」で Claude Code に登録する1行のコマンドを作って送ります。</p>';
-			} elseif ( ! Settings::get()['oauth_remote_clients'] ) {
-				echo '<p class="description">Claude のアプリ（デスクトップ・Web 版のチャット）でつなぐときは、先に「基本設定」の「Web 版の AI からの接続も許す」をオンにします（Claude のアプリは、Anthropic のサーバーからこのサイトにつなぐため）。</p>';
-			}
-			echo '<p class="description">サーバーの Basic 認証があるサイトでは、許可の画面を開いたときにブラウザが Basic 認証の ID とパスワードを聞きます（制作担当者がサイトの確認に使っているもの）。AI のアプリが自動で呼ぶ道は、サーバーの設定で Basic 認証の例外にしておきます（管理者向けの手順書を参照）。</p>';
-			echo '</div>';
-		}
-		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';
-		wp_nonce_field( 'ship_content_mcp_issue_invite' );
-		echo '<input type="hidden" name="scm_invite" value="1"><input type="hidden" name="issue_token" value="' . esc_attr( strtolower( wp_generate_password( 24, false ) ) ) . '">';
-		echo '<table class="form-table" role="presentation">';
-		echo '<tr><th><label for="scm-invite-user">ユーザー</label></th><td>' . self::user_select( 'scm-invite-user', 'user_id', $users, true ) . '<p class="description">この接続で作った下書きは、このユーザーが作ったものになります。ふつうは「MCP 用のユーザー」1人で足ります。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- user_select でエスケープ済み
-		echo '<tr><th><label for="scm-invite-label">制作担当者の名前</label></th><td><input id="scm-invite-label" name="label" class="regular-text" maxlength="100" placeholder="例：山田（MacBook）"><p class="description">あとで「止める」ときに見分けるための名前です。</p></td></tr>';
-		echo '<tr><th><label for="scm-invite-grant">接続の期限</label></th><td><select id="scm-invite-grant" name="grant_days">';
-		foreach ( OAuth::grant_choices() as $d => $text ) {
-			echo '<option value="' . esc_attr( (string) $d ) . '"' . selected( $d, OAuth::grant_days(), false ) . '>' . esc_html( $text ) . '</option>';
-		}
-		echo '</select><p class="description">制作担当者が「許可する」を押した日から、この期間つながります。切れたら、新しい招待コードで許可し直します（短い試しなら短く、担当の制作担当者なら長くします）。「無期限」は、一覧で「止める」を押すか、公開の前に片付けるまで使えます。</p></td></tr>';
-		echo '<tr><th><label for="scm-invite-url">入口の URL</label></th><td><input id="scm-invite-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">制作担当者が AI のアプリに登録する入口です。https:// の入口があれば https:// にしてください（Claude のアプリと Claude Code は、http:// の入口ではブラウザで許可する接続を使えません）。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
-		echo '</table>';
-		submit_button( '招待コードを発行する', 'primary', 'submit', true );
-		echo '</form><hr>';
-	}
-
-	/**
 	 * トークンの発行（フォームと、発行した直後の1回だけの表示）。秘密を含むので、POST の応答にだけ出す。
 	 *
 	 * @param list<\WP_User> $users
 	 */
 	private static function token_section( array $users, string $endpoint ): void {
-		echo '<h2>トークンを発行する（http の入口で Claude Code を使うとき）</h2>';
-		echo '<p>Claude Code は、http:// の入口ではブラウザで許可する接続を使えません（https でない窓口には、許可の後の鍵の受け取りを送らないため）。そのときは、ここでトークンを発行し、出てきた1行のコマンドを制作担当者に送ります。制作担当者はターミナル（Windows は PowerShell）に貼って実行するだけで、Claude Code に登録されます。ほかのアプリと https の入口では、上の招待コードを使ってください。トークンは合鍵と同じです（期限はなく、止めるまで使えます）。漏れたら下の一覧で「止める」を押してください。</p>';
+		echo '<h2>1. トークンを発行する</h2>';
+		echo '<p>制作担当者1人（パソコン1台）ごとに1つ発行すると、漏れたときにその人の分だけ止められます。トークンは合鍵と同じです（期限はなく、止めるまで使えます）。</p>';
 
 		$result = null;
 		$error  = '';
@@ -418,12 +289,12 @@ final class SettingsPage {
 			$basic      = isset( $_POST['basic_auth'] ) ? trim( (string) wp_unslash( $_POST['basic_auth'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- パスワードは文字を変えない（形は下で確かめる）
 			// phpcs:enable
 			$once = 'ship_content_mcp_issued_' . md5( 'token' . $once_token );
-			$norm = ConnectionCode::normalize_url( '' === trim( $url ) ? $endpoint : $url, $endpoint );
+			$norm = ConnectionInfo::normalize_url( '' === trim( $url ) ? $endpoint : $url, $endpoint );
 			if ( '' === $once_token || false !== get_transient( $once ) ) {
 				$error = 'このフォームからは発行済みです（再読み込みでは発行しません）。もう一度発行するときは、「接続」タブを開き直してください。';
 			} elseif ( '' === $norm ) {
 				$error = '入口の URL が違います（http:// か https:// で始め、「/wp-json/…」の部分は変えないでください）';
-			} elseif ( ! ConnectionCode::valid_basic_auth( $basic ) ) {
+			} elseif ( ! ConnectionInfo::valid_basic_auth( $basic ) ) {
 				$error = 'Basic 認証は「ID:パスワード」の形で入れてください';
 			} else {
 				set_transient( $once, 1, DAY_IN_SECONDS );
@@ -436,7 +307,7 @@ final class SettingsPage {
 					AuditLog::write( 'admin', 'ok', '', 'token issued for user #' . $user_id, array( 'key_id' => $issued['key_id'] ) );
 					$result = $issued + array(
 						'url'   => $norm,
-						'name'  => 'ship-' . ConnectionCode::default_name( $norm ),
+						'name'  => 'ship-' . ConnectionInfo::default_name( $norm ),
 						'basic' => $basic,
 					);
 				} catch ( \InvalidArgumentException $e ) {
@@ -448,39 +319,80 @@ final class SettingsPage {
 			echo '<div class="notice notice-error inline"><p>' . esc_html( $error ) . '</p></div>';
 		}
 		if ( is_array( $result ) ) {
-			$cmd = ConnectionCode::client_configs( $result['name'], $result['url'], $result['token'], $result['basic'] );
-			echo '<div class="notice notice-success inline" style="padding:12px 16px">';
-			echo '<p><strong>発行しました（鍵 ID ' . esc_html( $result['key_id'] ) . '）。この画面を閉じると、トークンは二度と表示されません。</strong>控えが要るときは、パスワード管理ソフトに入れてください。</p>';
-			$copy = static function ( string $id, string $title, string $text, int $rows ): void {
-				echo '<p style="margin:14px 0 4px"><strong>' . esc_html( $title ) . '</strong></p>';
-				echo '<textarea id="' . esc_attr( $id ) . '" class="large-text code" rows="' . (int) $rows . '" readonly onclick="this.select()">' . esc_textarea( $text ) . '</textarea>';
-				echo '<button type="button" class="button" onclick="var t=document.getElementById(\'' . esc_attr( $id ) . '\');t.select();if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand(\'copy\');}this.textContent=\'コピーしました\';">コピー</button>';
-			};
-			$copy( 'scm-t-claude', 'Claude Code に登録するコマンド：制作担当者に送り、制作担当者はターミナル（Windows は PowerShell）に貼って実行します', $cmd['claude_code'], 3 );
-			echo '<p class="description">コマンドにはトークンが入っています。チャットやメールに残らない渡し方（パスワード管理ソフトの共有など）で送ってください。実行したら、制作担当者は Claude Code を起動し（起動していれば終了して起動し直し）、/mcp で「connected」と出ることを確かめます。Claude のデスクトップアプリの「Code」も、同じ登録を使います。</p>';
-			if ( DesktopExtension::available() ) {
-				echo '<p style="margin:14px 0 4px"><strong>Claude デスクトップアプリ（チャット）を使う制作担当者</strong>：このサイト用の拡張機能のファイルと、下のトークンを送ります。制作担当者はファイルを開いて、トークンを貼ります（ファイルにトークンは入っていません）。</p>';
-				echo DesktopExtension::form( $result['url'], $result['basic'], '拡張機能（' . $result['name'] . '.mcpb）をダウンロード' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- form() でエスケープ済み
-			}
-			$copy( 'scm-t-token', 'トークン', $result['token'], 1 );
-			echo '<details style="margin-top:12px"><summary style="cursor:pointer">ほかのアプリにトークンで登録するとき（ふだんは招待コードを使います）</summary>';
-			$copy( 'scm-t-codex', 'Codex：ターミナルで実行（~/.codex/config.toml に足します）', $cmd['codex'], 6 );
-			$copy( 'scm-t-json', 'ほかの AI（mcpServers の形の設定。Cursor など）', $cmd['json'], 9 );
-			echo '</details>';
-			echo '<p class="description" style="margin-top:12px">デモサイトからコピーしたサイトでも、このトークンは使えます（同じデータのため）。コマンドの中の入口の URL はサイトごとに違うので、そのサイトの管理画面で発行し直すのが確実です。</p>';
-			echo '</div>';
+			self::token_result( $result );
 		}
 
 		echo '<form method="post" action="' . esc_url( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' ) ) . '" autocomplete="off">';
 		wp_nonce_field( 'ship_content_mcp_issue_token' );
 		echo '<input type="hidden" name="scm_token" value="1"><input type="hidden" name="issue_token" value="' . esc_attr( strtolower( wp_generate_password( 24, false ) ) ) . '">';
 		echo '<table class="form-table" role="presentation">';
-		echo '<tr><th><label for="scm-token-user">ユーザー</label></th><td>' . self::user_select( 'scm-token-user', 'user_id', $users, true ) . '<p class="description">トークンで作った下書きは、このユーザーが作ったものになります。ふつうは「MCP 用のユーザー」1人で足ります。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- user_select でエスケープ済み
-		echo '<tr><th><label for="scm-token-label">名前</label></th><td><input id="scm-token-label" name="label" class="regular-text" maxlength="100" value="制作チーム"><p class="description">あとで「止める」ときに見分けるための名前です。</p></td></tr>';
-		echo '<tr><th><label for="scm-token-url">入口の URL</label></th><td><input id="scm-token-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">コマンドに入れる入口です。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
-		echo '<tr><th><label for="scm-token-basic">Basic 認証（ある場合だけ）</label></th><td><input id="scm-token-basic" name="basic_auth" class="regular-text code" autocomplete="off" placeholder="ID:パスワード"><p class="description">公開前で、サーバーの Basic 認証がかかっているサイトだけ。コマンドに入れるためだけに使い、サーバーには保存しません。</p></td></tr>';
+		echo '<tr><th><label for="scm-token-label">制作担当者の名前</label></th><td><input id="scm-token-label" name="label" class="regular-text" maxlength="100" placeholder="例：山田（MacBook）"><p class="description">あとで「止める」ときに見分けるための名前です。</p></td></tr>';
+		echo '<tr><th><label for="scm-token-user">ユーザー</label></th><td>' . self::user_select( 'scm-token-user', 'user_id', $users, true ) . '<p class="description">このトークンで作った下書きは、このユーザーが作ったものになります。ふつうは「MCP 用のユーザー」1人で足ります（ないときは自動で作ります）。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- user_select でエスケープ済み
+		echo '<tr><th><label for="scm-token-url">入口の URL</label></th><td><input id="scm-token-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">制作担当者がアプリに入れる URL です。同じサイトに https:// の入口があれば https:// にしてください（文章・写真・トークンが暗号化されます）。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
+		echo '<tr><th><label for="scm-token-basic">Basic 認証（ある場合だけ）</label></th><td><input id="scm-token-basic" name="basic_auth" class="regular-text code" autocomplete="off" placeholder="ID:パスワード"><p class="description">公開前で Basic 認証がかかっていて、MCP の入口を Basic 認証の例外にしていないサイトだけ入れます。発行の結果と拡張機能のファイルに入れるためだけに使い、サーバーには保存しません。</p></td></tr>';
 		echo '</table>';
 		submit_button( 'トークンを発行する', 'primary', 'submit', true );
+		echo '</form><hr>';
+	}
+
+	/**
+	 * 発行した直後の表示：制作担当者に送るもの（① 入口の URL・② トークン・③ 拡張機能）と、アプリごとにどの欄へ入れるか。
+	 *
+	 * @param array{key_id:string,token:string,url:string,name:string,basic:string} $r
+	 */
+	private static function token_result( array $r ): void {
+		$cmd  = ConnectionInfo::client_configs( $r['name'], $r['url'], $r['token'], $r['basic'] );
+		$auth = '' !== $r['basic'] ? 'Basic ' . base64_encode( $r['basic'] ) : '';
+		echo '<div class="notice notice-success inline" style="padding:12px 16px;max-width:960px">';
+		echo '<p><strong>発行しました（鍵 ID ' . esc_html( $r['key_id'] ) . '）。この画面を閉じると、トークンは二度と表示されません。</strong>下の ①② を制作担当者に送ってください（Claude のアプリを使う人には ③ のファイルも）。トークンはチャットやメールに残らない渡し方（パスワード管理ソフトの共有など）で送ってください。</p>';
+		self::copy_box( 'scm-t-url', '① 入口の URL', $r['url'], 1 );
+		self::copy_box( 'scm-t-token', '② トークン（合鍵。AI の会話には貼らない）', $r['token'], 1 );
+		if ( '' !== $auth ) {
+			self::copy_box( 'scm-t-basic', '②′ Basic 認証のヘッダーの値（ChatGPT のアプリ・Antigravity などで、ヘッダー「Authorization」に入れる）', $auth, 1 );
+		}
+		if ( DesktopExtension::available() ) {
+			echo '<p style="margin:14px 0 4px"><strong>③ Claude のアプリ用の拡張機能のファイル</strong>（中にトークンは入っていません。制作担当者が入れるときに ② を貼ります）</p>';
+			echo DesktopExtension::form( $r['url'], $r['basic'], '拡張機能（' . $r['name'] . '.mcpb）をダウンロード' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- form() でエスケープ済み
+		}
+
+		$rows = array(
+			array( 'ChatGPT のアプリ（Codex）', '「プラグイン」→「MCP」→「追加」→「カスタム MCP に接続する」', '名前：' . $r['name'] . '／タイプ：ストリーミング可能な HTTP／URL：①／ヘッダー：キー X-Ship-MCP-Token・値 ②' . ( '' !== $auth ? '（もう1行 キー Authorization・値 ②′）' : '' ) ),
+			array( 'Claude のアプリ（デスクトップ）', '「設定」→「拡張機能」', '③ のファイルを入れる → 「トークン」の欄に ②' ),
+			array( 'Antigravity', '「MCP Servers」→「Manage MCP Servers」→「View raw config」（mcp_config.json）。ターミナルなら1行', '下の「Antigravity に貼る設定」を足す（ターミナルなら「Antigravity に登録するコマンド」を実行）' ),
+			array( 'Claude Code', 'ターミナル', '下の「Claude Code に登録するコマンド」を実行する' ),
+		);
+		echo '<p style="margin:16px 0 4px"><strong>アプリごとの入れ方（早見）</strong>　くわしくは「使い方（制作担当者向け）」</p>';
+		echo '<table class="widefat striped" style="max-width:960px"><thead><tr><th>アプリ</th><th>開く場所</th><th>入れるもの</th></tr></thead><tbody>';
+		foreach ( $rows as $row ) {
+			echo '<tr><td>' . esc_html( $row[0] ) . '</td><td>' . esc_html( $row[1] ) . '</td><td>' . esc_html( $row[2] ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		echo '<details style="margin-top:12px"><summary style="cursor:pointer">そのまま貼れる形（Antigravity・Claude Code・そのほか）。どれもトークンが入っています</summary>';
+		self::copy_box( 'scm-t-agy', 'Antigravity に貼る設定（mcp_config.json の mcpServers に足す。ほかのサーバーの行は消さない）', $cmd['antigravity'], 10 );
+		self::copy_box( 'scm-t-agycli', 'Antigravity に登録するコマンド（ターミナル。上の設定と同じファイルに入るので、アプリ・IDE でも使えます）', $cmd['antigravity_cli'], 3 );
+		self::copy_box( 'scm-t-claude', 'Claude Code に登録するコマンド（ターミナル。Windows は PowerShell）', $cmd['claude_code'], 3 );
+		self::copy_box( 'scm-t-codex', 'Codex の CLI・IDE（~/.codex/config.toml に足す。ChatGPT のアプリの画面で足しても同じファイルに入ります）', $cmd['codex'], 3 );
+		self::copy_box( 'scm-t-json', 'ほかの AI（mcpServers の形の設定。Cursor など）', $cmd['json'], 10 );
+		echo '</details>';
+		echo '</div>';
+	}
+
+	/** Claude のアプリ用の拡張機能だけをダウンロードする（トークンは入っていないので、いつでも作り直せる）。 */
+	private static function extension_section( string $endpoint ): void {
+		echo '<h2>2. Claude のアプリ用の拡張機能をダウンロードする</h2>';
+		if ( ! DesktopExtension::available() ) {
+			echo '<p>このサーバーでは拡張機能のファイルを作れません（PHP の ZipArchive がない、または中継プログラムのファイルがありません）。</p><hr>';
+			return;
+		}
+		echo '<p>Claude のアプリ（デスクトップ）でつなぐ制作担当者に、このファイルとトークンを送ります。ファイルにはトークンが入っていないので、何人に送っても、何度作り直しても構いません（トークンは1人ずつ別にします）。トークンを発行した直後の画面からもダウンロードできます。</p>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" autocomplete="off">';
+		echo '<input type="hidden" name="action" value="' . esc_attr( DesktopExtension::ACTION ) . '">';
+		wp_nonce_field( DesktopExtension::ACTION, '_wpnonce', false );
+		echo '<table class="form-table" role="presentation">';
+		echo '<tr><th><label for="scm-x-url">入口の URL</label></th><td><input id="scm-x-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">トークンを発行したときと同じ URL にします。</p></td></tr>';
+		echo '<tr><th><label for="scm-x-basic">Basic 認証（ある場合だけ）</label></th><td><input id="scm-x-basic" name="basic_auth" class="regular-text code" autocomplete="off" placeholder="ID:パスワード"><p class="description">MCP の入口を Basic 認証の例外にしていないサイトだけ。ファイルに入り、サーバーには保存しません。</p></td></tr>';
+		echo '</table>';
+		submit_button( '拡張機能（.mcpb）をダウンロード', 'secondary', 'submit', true );
 		echo '</form><hr>';
 	}
 
@@ -526,11 +438,9 @@ final class SettingsPage {
 			'post_types'   => array(),
 			'ip_allowlist' => preg_split( '/\R/', (string) wp_unslash( $_POST['ip_allowlist'] ?? '' ) ),
 		);
-		foreach ( array( 'enabled', 'disable_default_server', 'reject_privileged', 'auth_oauth', 'oauth_remote_clients', 'auth_token', 'token_http', 'auth_signature', 'auth_app_password', 'strip_metadata', 'structure_strict', 'allow_add_terms' ) as $k ) {
+		foreach ( array( 'enabled', 'disable_default_server', 'reject_privileged', 'token_http', 'strip_metadata', 'structure_strict', 'allow_add_terms' ) as $k ) {
 			$in[ $k ] = ! empty( $_POST[ $k ] );
 		}
-		$in['oauth_invite_days'] = isset( $_POST['oauth_invite_days'] ) ? absint( $_POST['oauth_invite_days'] ) : 7;
-		$in['oauth_grant_days']  = isset( $_POST['oauth_grant_days'] ) ? absint( $_POST['oauth_grant_days'] ) : 90;
 		$in['media_max_mb'] = isset( $_POST['media_max_mb'] ) ? absint( $_POST['media_max_mb'] ) : 20;
 		$candidates = PostTypes::candidates();
 		$posted     = isset( $_POST['post_types'] ) && is_array( $_POST['post_types'] ) ? wp_unslash( $_POST['post_types'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Settings::sanitize で検証
@@ -571,26 +481,6 @@ final class SettingsPage {
 		self::back( 'policy', $changed ? 'policies_saved' : 'unchanged' );
 	}
 
-	public static function handle_add_key(): void {
-		self::guard( 'ship_content_mcp_add_key' );
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() で確認済み
-		$user_id = isset( $_POST['user_id'] ) ? absint( $_POST['user_id'] ) : 0;
-		$label   = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
-		$pub     = isset( $_POST['public_key'] ) ? sanitize_text_field( wp_unslash( $_POST['public_key'] ) ) : '';
-		// phpcs:enable
-		if ( '' !== AccessGate::user_problem( $user_id ) ) {
-			self::back( 'keys', 'error', 'このユーザーは MCP を使えません（専用の権限がない、または権限が強すぎます）' );
-		}
-		try {
-			$key_id = DeviceKeys::add( $user_id, $label, $pub, get_current_user_id() );
-		} catch ( \InvalidArgumentException $e ) {
-			self::back( 'keys', 'error', $e->getMessage() );
-		}
-		AuditLog::write( 'admin', 'ok', '', 'key added for user #' . $user_id, array( 'key_id' => $key_id ) );
-		wp_safe_redirect( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys&scm_notice=key_added&scm_key=' . rawurlencode( $key_id ) ) );
-		exit;
-	}
-
 	public static function handle_prelaunch(): void {
 		self::guard( 'ship_content_mcp_prelaunch' );
 		$count = DeviceKeys::revoke_all( get_current_user_id() );
@@ -598,7 +488,7 @@ final class SettingsPage {
 		$s['enabled'] = false;
 		Settings::save( $s );
 		AuditLog::write( 'admin', 'ok', '', 'prelaunch cleanup: revoked ' . $count . ', disabled' );
-		set_transient( 'ship_content_mcp_notice_' . get_current_user_id(), 'トークン・鍵を ' . $count . ' 件止め、MCP を止めました。続けて「プラグイン」の画面で「Ship Content MCP」と「MCP Adapter」を無効にして削除してください。', 60 );
+		set_transient( 'ship_content_mcp_notice_' . get_current_user_id(), 'トークンを ' . $count . ' 件止め、MCP を止めました。続けて「プラグイン」の画面で「Ship Content MCP」と「MCP Adapter」を無効にして削除してください。', 60 );
 		wp_safe_redirect( admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys&scm_notice=prelaunch' ) );
 		exit;
 	}
@@ -609,86 +499,6 @@ final class SettingsPage {
 		$ok     = DeviceKeys::revoke( $key_id, get_current_user_id() );
 		AuditLog::write( 'admin', $ok ? 'ok' : 'error', '', 'key revoked', array( 'key_id' => $key_id ) );
 		self::back( 'keys', $ok ? 'key_revoked' : 'error', $ok ? '' : '止められませんでした（すでに止めた鍵の可能性があります）' );
-	}
-
-	// ---- 接続コード ---------------------------------------------------------
-
-	/**
-	 * 接続コードの発行（フォームと、発行した直後の1回だけの表示）。
-	 *
-	 * コードは秘密を含むので、保存も転送もしない：この画面への POST の応答にだけ出す。
-	 * 再読み込みで二重に発行しないよう、フォームごとの使い捨ての印を持つ。
-	 *
-	 * @param list<\WP_User> $users
-	 */
-	private static function issue_section( array $users, string $endpoint ): void {
-		echo '<h3>接続コードを発行する（中継プログラムの setup 用）</h3>';
-		echo '<p>制作担当者のパソコン1台につき1つ発行します。中継プログラム（setup --clipboard）で設定します。コードは合鍵と同じです（持っている人は、その制作担当者として下書きを作れます）。漏れたら下の一覧で「止める」を押してください。</p>';
-
-		$result = null;
-		$error  = '';
-		if ( 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' ) && isset( $_POST['scm_issue'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- 下の guard で確認
-			self::guard( 'ship_content_mcp_issue_code' );
-			// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() で確認済み
-			$token   = isset( $_POST['issue_token'] ) ? sanitize_key( wp_unslash( $_POST['issue_token'] ) ) : '';
-			$user_id = isset( $_POST['user_id'] ) ? absint( $_POST['user_id'] ) : 0;
-			$label   = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
-			$url     = isset( $_POST['url'] ) ? esc_url_raw( wp_unslash( $_POST['url'] ), array( 'http', 'https' ) ) : '';
-			$basic   = isset( $_POST['basic_auth'] ) ? trim( (string) wp_unslash( $_POST['basic_auth'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- パスワードは文字を変えない（形は ConnectionCode で確かめる）
-			// phpcs:enable
-			$once = 'ship_content_mcp_issued_' . md5( $token );
-			if ( '' === $token || false !== get_transient( $once ) ) {
-				$error = 'このフォームからは発行済みです（再読み込みでは発行しません）。もう一度発行するときは、「端末の鍵」タブを開き直してください。';
-			} elseif ( '' !== AccessGate::user_problem( $user_id ) ) {
-				$error = 'このユーザーは MCP を使えません（専用の権限がない、または権限が強すぎます）';
-			} else {
-				set_transient( $once, 1, DAY_IN_SECONDS );
-				try {
-					$result = ConnectionCode::issue( $user_id, $label, $url, $basic, get_current_user_id() );
-					AuditLog::write( 'admin', 'ok', '', 'connection code issued for user #' . $user_id, array( 'key_id' => $result['key_id'] ) );
-				} catch ( \InvalidArgumentException $e ) {
-					$error = $e->getMessage();
-				}
-			}
-		}
-
-		if ( '' !== $error ) {
-			echo '<div class="notice notice-error inline"><p>' . esc_html( $error ) . '</p></div>';
-		}
-		if ( is_array( $result ) ) {
-			$message = $result['site'] . " の接続コードです。中継プログラムの setup で設定してください。\n"
-				. "このコードは合鍵と同じです。ほかの人に渡したり、共有のチャンネルに貼ったりしないでください。\n"
-				. $result['code'];
-			echo '<div class="notice notice-success inline" style="padding:12px 16px">';
-			echo '<p><strong>発行しました（鍵 ID ' . esc_html( $result['key_id'] ) . '）。この画面を閉じると、コードは二度と表示されません。</strong></p>';
-			echo '<p>次の文を、そのまま制作担当者に DM で送ってください（制作担当者は文ごとコピーしても、コードだけコピーしても使えます）。</p>';
-			echo '<textarea id="scm-issued" class="large-text code" rows="5" readonly onclick="this.select()">' . esc_textarea( $message ) . '</textarea>';
-			echo '<p><button type="button" class="button button-primary" onclick="var t=document.getElementById(\'scm-issued\');t.select();if(navigator.clipboard){navigator.clipboard.writeText(t.value);}else{document.execCommand(\'copy\');}this.textContent=\'コピーしました\';">送る文をコピー</button></p>';
-			echo '<p class="description">入口：' . esc_html( $result['url'] ) . '　／　AI への登録の名前：ship-content-' . esc_html( $result['name'] ) . '</p>';
-			echo '</div>';
-		}
-
-		if ( array() === $users ) {
-			echo '<p>MCP を使えるユーザーがいません。まず「ユーザー → 新規追加」で、権限グループ「' . esc_html( Consts::ROLE_LABEL ) . '」のユーザーを制作担当者ごとに作ってください。</p>';
-			return;
-		}
-		$action = admin_url( 'options-general.php?page=' . self::SLUG . '&tab=keys' );
-		echo '<form method="post" action="' . esc_url( $action ) . '" autocomplete="off">';
-		wp_nonce_field( 'ship_content_mcp_issue_code' );
-		echo '<input type="hidden" name="scm_issue" value="1"><input type="hidden" name="issue_token" value="' . esc_attr( strtolower( wp_generate_password( 24, false ) ) ) . '">';
-		echo '<table class="form-table" role="presentation">';
-		echo '<tr><th><label for="scm-issue-user">ユーザー</label></th><td><select id="scm-issue-user" name="user_id">';
-		foreach ( $users as $u ) {
-			$why = AccessGate::user_problem( (int) $u->ID );
-			echo '<option value="' . esc_attr( (string) $u->ID ) . '"' . disabled( '' !== $why, true, false ) . '>' . esc_html( $u->display_name . '（' . $u->user_login . '）' . ( '' !== $why ? ' — 使えません：' . $why : '' ) ) . '</option>';
-		}
-		echo '</select></td></tr>';
-		echo '<tr><th><label for="scm-issue-label">端末の名前</label></th><td><input id="scm-issue-label" name="label" class="regular-text" maxlength="100" placeholder="例：山田 MacBook"><p class="description">あとで「止める」ときに見分けるための名前です。</p></td></tr>';
-		echo '<tr><th><label for="scm-issue-url">入口の URL</label></th><td><input id="scm-issue-url" name="url" class="large-text code" value="' . esc_attr( $endpoint ) . '"><p class="description">同じサイトに https:// の入口（正しい証明書）があれば、https:// に変えてください（文章・写真が暗号化されます）。「/wp-json/…」の部分は変えないでください。</p></td></tr>';
-		echo '<tr><th><label for="scm-issue-basic">Basic 認証（ある場合だけ）</label></th><td><input id="scm-issue-basic" name="basic_auth" class="regular-text code" autocomplete="off" placeholder="ID:パスワード"><p class="description">公開前などで、サーバーの Basic 認証がかかっているサイトだけ入れます。コードに入れて制作担当者に渡し、サーバーには保存しません。</p></td></tr>';
-		echo '</table>';
-		submit_button( '接続コードを発行する', 'primary', 'submit', true );
-		echo '</form>';
 	}
 
 	// ---- 部品 -------------------------------------------------------------
@@ -811,7 +621,7 @@ final class SettingsPage {
 			$msg = (string) get_transient( 'ship_content_mcp_notice_' . get_current_user_id() );
 			delete_transient( 'ship_content_mcp_notice_' . get_current_user_id() );
 			echo '<div class="notice notice-error"><p>' . esc_html( '' !== $msg ? $msg : 'できませんでした。' ) . '</p></div>';
-		} elseif ( isset( $map[ $code ] ) && 'key_added' !== $code ) {
+		} elseif ( isset( $map[ $code ] ) ) {
 			echo '<div class="notice notice-' . esc_attr( $map[ $code ][0] ) . '"><p>' . esc_html( $map[ $code ][1] ) . '</p></div>';
 		}
 	}

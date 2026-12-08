@@ -6,9 +6,9 @@
 
 ## 対応方針
 - 修正は新しい版としてリリースし、各サイトは WordPress の更新画面から更新します（docs/RELEASE.md）。
-- 緊急時は、各サイトで「MCP を受け付ける」を外す（または `wp ship-content-mcp disable`）と、MCP の入口がなくなります。端末の鍵は1本ずつ止められます。
+- 緊急時は、各サイトで「MCP を受け付ける」を外す（または `wp ship-content-mcp disable`）と、MCP の入口がなくなります。発行したトークンは1本ずつ止められます（「接続」タブ、または `wp ship-content-mcp keys revoke --key-id=…`）。
 - 問題のある版のリリースは取り下げ（Draft に戻す）、前の版を最新に戻すか、修正版を出します。各サイトでの戻し方は docs/RELEASE.md の「巻き戻し」。
 - 同梱ライブラリ（Plugin Update Checker）の更新は vendor.lock.json の版と指紋を更新して行います。
 
 ## このリポジトリに入れないもの
-秘密鍵（端末・サイト）・パスワード・Basic 認証の値・API キー・GitHub トークン、実サイトの ACF 定義の原本・ホスト名・URL・SSH 情報、顧客の文章・写真・ログ。`tools/secret_scan.py`（作業ツリーと全履歴）で検査します。
+トークン・パスワード・Basic 認証の値・API キー・GitHub トークン、実サイトの ACF 定義の原本・ホスト名・URL・SSH 情報、顧客の文章・写真・ログ。`tools/secret_scan.py`（作業ツリーと全履歴）で検査します。

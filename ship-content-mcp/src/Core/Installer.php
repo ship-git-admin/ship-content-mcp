@@ -2,17 +2,17 @@
 /**
  * 有効化・版上げ（何度実行しても同じ結果になるようにする）。
  *
- * - 表：端末の鍵・使い捨て番号（リプレイ防止）・操作の記録・二重送信の防止（idempotency）・写真の分割転送・OAuth
+ * - 表：トークン（keys）・操作の記録・二重送信の防止（idempotency）・写真の分割転送
  * - ロール：Content MCP Operator（read と専用の権限だけ）
- * - サイトの鍵（応答の署名用）
  * - 設定・制作方針は、すでにあれば変えない（更新で消さない）
+ * - DB の版 6（0.9.36）：つなぎ方をトークンだけにした。OAuth の表・使い捨て番号の表・サイトの鍵を消し、トークンでない行（端末の鍵・招待コード・許可した接続）を止める
  *
  * @package ShipContentMcp
  */
 
 namespace ShipContentMcp\Core;
 
-use ShipContentMcp\Security\SiteKey;
+use ShipContentMcp\Security\DeviceKeys;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -29,13 +29,33 @@ final class Installer {
 	}
 
 	public static function install(): void {
+		$before = (int) get_option( Consts::OPTION_DB_VERSION, 0 );
 		self::create_tables();
 		self::ensure_role();
 		add_option( Settings::OPTION, Settings::defaults(), '', false );
-		if ( function_exists( 'sodium_crypto_sign_keypair' ) ) {
-			SiteKey::ensure();
+		if ( $before > 0 && $before < 6 ) {
+			self::drop_old_auth();
 		}
 		update_option( Consts::OPTION_DB_VERSION, Consts::DB_VERSION, false );
+	}
+
+	/** 0.9.35 までの、トークン以外のつなぎ方の後片付け（何度実行しても同じ）。 */
+	private static function drop_old_auth(): void {
+		global $wpdb;
+		DeviceKeys::revoke_non_tokens( 0 );
+		foreach ( array( 'oauth_clients', 'oauth_tokens', 'nonces' ) as $name ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . self::table( $name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery,WordPress.DB.DirectDatabaseQuery.SchemaChange
+		}
+		delete_option( 'ship_content_mcp_site_key' );
+		$s = get_option( Settings::OPTION, array() );
+		if ( is_array( $s ) ) {
+			foreach ( array( 'auth_oauth', 'oauth_invite_days', 'oauth_grant_days', 'oauth_remote_clients', 'auth_token', 'auth_signature', 'auth_app_password' ) as $k ) {
+				unset( $s[ $k ] );
+			}
+			update_option( Settings::OPTION, $s, false );
+			Settings::flush();
+		}
+		\ShipContentMcp\Security\AuditLog::write( 'admin', 'ok', '', 'upgrade 6: token only (old auth removed)' );
 	}
 
 	public static function table( string $name ): string {
@@ -48,7 +68,6 @@ final class Installer {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		$charset = $wpdb->get_charset_collate();
 		$keys    = self::table( 'keys' );
-		$nonces  = self::table( 'nonces' );
 		$log     = self::table( 'log' );
 		$idem    = self::table( 'idem' );
 
@@ -74,15 +93,6 @@ final class Installer {
 ) {$charset};"
 		);
 		dbDelta(
-			"CREATE TABLE {$nonces} (
-  key_id varchar(40) NOT NULL,
-  nonce varchar(80) NOT NULL,
-  created_at int(10) unsigned NOT NULL,
-  PRIMARY KEY  (key_id,nonce),
-  KEY created_at (created_at)
-) {$charset};"
-		);
-		dbDelta(
 			"CREATE TABLE {$log} (
   id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   created_at datetime NOT NULL,
@@ -105,42 +115,6 @@ final class Installer {
 		);
 		self::create_idem_table( $idem, $charset );
 		self::create_upload_tables( $charset );
-		self::create_oauth_tables( $charset );
-	}
-
-	/**
-	 * OAuth：登録した AI（クライアント）と、認可コード・アクセストークン・更新トークン（SHA-256 だけ）。
-	 */
-	private static function create_oauth_tables( string $charset ): void {
-		$clients = self::table( 'oauth_clients' );
-		$tokens  = self::table( 'oauth_tokens' );
-		dbDelta(
-			"CREATE TABLE {$clients} (
-  client_id varchar(40) NOT NULL,
-  client_name varchar(100) NOT NULL DEFAULT '',
-  redirect_uris text NOT NULL,
-  created_at int(10) unsigned NOT NULL,
-  ip varchar(45) NOT NULL DEFAULT '',
-  used_at int(10) unsigned NOT NULL DEFAULT 0,
-  PRIMARY KEY  (client_id),
-  KEY created_at (created_at)
-) {$charset};"
-		);
-		dbDelta(
-			"CREATE TABLE {$tokens} (
-  token_hash char(64) NOT NULL,
-  kind varchar(10) NOT NULL,
-  key_id varchar(40) NOT NULL,
-  client_id varchar(40) NOT NULL,
-  data text NULL,
-  created_at int(10) unsigned NOT NULL,
-  expires_at int(10) unsigned NOT NULL,
-  used_at int(10) unsigned NOT NULL DEFAULT 0,
-  PRIMARY KEY  (token_hash),
-  KEY key_id (key_id),
-  KEY expires_at (expires_at)
-) {$charset};"
-		);
 	}
 
 	/**

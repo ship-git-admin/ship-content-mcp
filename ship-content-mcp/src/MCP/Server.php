@@ -26,7 +26,7 @@ final class Server {
 	 * AI のアプリは、これを会話の初めに入れたり（Claude Code）、どのツールの説明にも付けたり（Codex）する。
 	 * ツールが最初は見えず、AI が名前や説明で探す形のアプリもあるので、全部のツールの名前と順番・写真の登録の仕方を、英語の言葉も入れて短く書く（0.9.5。分類の語を足す add-term は 0.9.13、保存の後の通読 review-draft は 0.9.25）。
 	 */
-	public const INSTRUCTIONS = 'WordPress の下書きを作る・直すツール（公開・予約・削除はできない）。最初に list-post-types を呼ぶ（制作方針と手順が返る。記事は制作方針に従って書く。読み直しは get-creation-policy）→ get-acf-schema →（search-posts・get-post）→ validate-draft → create-draft か update-draft（保存には方針の版 policy_version が要る）→ review-draft で通して読み、直してから報告。分類に合う語がなければ add-term で足す。写真・画像（photo / image upload）は1枚ずつ登録する：写真の URL があれば import-image-url、手元のファイルは get-upload-url（返る curl を実行）、コマンドでネットワークにつなげないときは prepare-upload → upload-chunk → finish-upload（コマンドの出力をそのまま渡す）。返った attachment_id を画像の欄や featured_media に入れる。取り込めないときの手順は list-post-types の返事（meta.photos）。WordPress の管理画面・ログイン・ブラウザで代わりをしない。';
+	public const INSTRUCTIONS = 'WordPress の下書きを作る・直すツール（公開・削除はできない）。最初に list-post-types を呼ぶ（制作方針と手順が返る。読み直しは get-creation-policy）→ get-acf-schema →（search-posts・get-post。元の記事は read-source）→ validate-draft → create-draft か update-draft（policy_version が要る）→ review-draft で読み直して直してから報告。分類の語は add-term。写真・画像（photo / image）は1枚ずつ stage-photo（URL か attachment_id）→ view-photo（area=check で全体と区画を画像で見る）→ edit-photo（隠す・仕上げ）→ register-photo。返った attachment_id を画像の欄や featured_media に入れる。手元のファイルは get-upload-url、ネットワークなしは prepare-upload → upload-chunk → finish-upload（import-image-url は確かめなし）。困ったら meta.photos。WordPress の管理画面・ログイン・ブラウザで代わりをしない。';
 
 	private static string $last_error = '';
 

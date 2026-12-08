@@ -2,9 +2,9 @@
 /**
  * いまのリクエストが、このプラグインの MCP の入口に来たものかを判断する。
  *
- * - URL で判断（署名の認証の前に使う）：/{rest 接頭辞}/ship-content/mcp、/index.php/... 、?rest_route=
+ * - URL で判断（トークンの認証の前に使う）：/{rest 接頭辞}/ship-content/mcp、/index.php/... 、?rest_route=
  * - REST の振り分けで判断（本当の判定）：rest_pre_dispatch のルートが /ship-content/mcp か
- * - 署名で認証したリクエストは、MCP の入口以外へ行かせない（URL の書き方で別の REST に届かせない）
+ * - トークンで認証したリクエストは、MCP の入口以外へ行かせない（URL の書き方で別の REST に届かせない）
  *
  * @package ShipContentMcp
  */
@@ -21,7 +21,6 @@ final class RequestContext {
 	private static bool $dispatching = false;
 	private static string $auth = '';
 	private static string $key_id = '';
-	private static string $nonce = '';
 	private static string $request_id = '';
 
 	public static function hooks(): void {
@@ -39,7 +38,7 @@ final class RequestContext {
 		$route = untrailingslashit( (string) $request->get_route() );
 		if ( Consts::REST_ROUTE === $route ) {
 			self::$dispatching = true;
-		} elseif ( in_array( self::$auth, array( 'signature', 'token', 'oauth' ), true ) ) {
+		} elseif ( 'token' === self::$auth ) {
 			AuditLog::write( 'auth', 'denied', 'MCP-002', self::$auth . ' used outside MCP route' );
 			return new \WP_Error( 'ship_content_mcp_route', 'この認証では、この操作はできません', array( 'status' => 403 ) );
 		}
@@ -88,29 +87,9 @@ final class RequestContext {
 		self::$pretend_http = $on;
 	}
 
-	public static function set_oauth( string $key_id ): void {
-		self::$auth   = 'oauth';
-		self::$key_id = $key_id;
-	}
-
 	public static function set_token( string $key_id ): void {
 		self::$auth   = 'token';
 		self::$key_id = $key_id;
-	}
-
-	public static function set_signature( string $key_id, string $nonce ): void {
-		self::$auth   = 'signature';
-		self::$key_id = $key_id;
-		self::$nonce  = $nonce;
-	}
-
-	/** 応答の署名に使う、リクエストの使い捨て番号（形だけ確かめたもの）。 */
-	public static function set_nonce( string $nonce ): void {
-		self::$nonce = $nonce;
-	}
-
-	public static function nonce(): string {
-		return self::$nonce;
 	}
 
 	public static function key_id(): string {
@@ -118,7 +97,7 @@ final class RequestContext {
 	}
 
 	/**
-	 * どの方法で認証したか：oauth / token / signature / app_password / cookie / cli / ''。
+	 * どの方法で認証したか：token / app_password / cookie / cli / ''（通すのは token と cli だけ）。
 	 */
 	public static function auth_method(): string {
 		if ( '' !== self::$auth ) {
@@ -147,7 +126,6 @@ final class RequestContext {
 		self::$dispatching = false;
 		self::$auth        = '';
 		self::$key_id      = '';
-		self::$nonce       = '';
 		self::$request_id  = '';
 	}
 

@@ -6,42 +6,14 @@
 require __DIR__ . '/bootstrap.php';
 
 use ShipContentMcp\Admin\DesktopExtension;
-use ShipContentMcp\Security\ConnectionCode;
+use ShipContentMcp\Security\ConnectionInfo;
 use ShipContentMcp\Security\DeviceKeys;
 use ShipContentMcp\Security\IpRules;
-use ShipContentMcp\Security\OAuth;
-use ShipContentMcp\Security\SignatureCodec;
 
 $results = array();
 $check   = static function ( string $name, bool $ok ) use ( &$results ) {
 	$results[] = array( $name, $ok );
 };
-
-// 形の確認。
-$check( 'key_id の形', SignatureCodec::valid_key_id( 'k0123456789abcdef' ) && ! SignatureCodec::valid_key_id( 'k0123' ) && ! SignatureCodec::valid_key_id( 'K0123456789ABCDEF' ) );
-$check( 'timestamp の形', SignatureCodec::valid_timestamp( '1790000000' ) && ! SignatureCodec::valid_timestamp( '17900000001' ) && ! SignatureCodec::valid_timestamp( '-1' ) );
-$check( 'nonce の形', SignatureCodec::valid_nonce( str_repeat( 'a', 22 ) ) && ! SignatureCodec::valid_nonce( str_repeat( 'a', 21 ) ) && ! SignatureCodec::valid_nonce( 'abc+/=' . str_repeat( 'a', 20 ) ) );
-$check( 'session の形', SignatureCodec::valid_session_id( '' ) && SignatureCodec::valid_session_id( '0f8b7e2a-1c3d-4e5f-9a8b-7c6d5e4f3a2b' ) && ! SignatureCodec::valid_session_id( "a\nb" ) );
-
-// 正規化された文字列。
-$req = SignatureCodec::canonical_request( 'post', 'Example.Invalid:8080', '/wp-json/ship-content/mcp?x=1', '1790000000', 'nonce_nonce_nonce_nonc', 'k0123456789abcdef', 'sess', '{}' );
-$check( 'リクエストの文字列', $req === "ship-content-mcp-req-v1\nPOST\nexample.invalid:8080\n/wp-json/ship-content/mcp?x=1\n1790000000\nnonce_nonce_nonce_nonc\nk0123456789abcdef\nsess\n" . hash( 'sha256', '{}' ) );
-$res = SignatureCodec::canonical_response( 'nonce_nonce_nonce_nonc', 202, '', '' );
-$check( '応答の文字列', $res === "ship-content-mcp-res-v1\nnonce_nonce_nonce_nonc\n202\n\n" . hash( 'sha256', '' ) );
-
-// 署名。
-$pair = sodium_crypto_sign_keypair();
-$pk   = sodium_crypto_sign_publickey( $pair );
-$sk   = sodium_crypto_sign_secretkey( $pair );
-$sig  = (string) base64_decode( SignatureCodec::sign( $req, $sk ), true );
-$check( '署名が通る', SignatureCodec::verify( $sig, $req, $pk ) );
-$check( '1文字変えると通らない', ! SignatureCodec::verify( $sig, $req . ' ', $pk ) );
-$other = sodium_crypto_sign_publickey( sodium_crypto_sign_keypair() );
-$check( '別の鍵では通らない', ! SignatureCodec::verify( $sig, $req, $other ) );
-$check( '壊れた署名で例外にならない', ! SignatureCodec::verify( str_repeat( "\0", 64 ), $req, $pk ) );
-$check( '公開鍵の読み込み', null !== SignatureCodec::decode_public_key( base64_encode( $pk ) ) && null === SignatureCodec::decode_public_key( base64_encode( $pk . 'x' ) ) && null === SignatureCodec::decode_public_key( '!!' ) );
-$check( '署名の読み込み', null !== SignatureCodec::decode_signature( base64_encode( $sig ) ) && null === SignatureCodec::decode_signature( base64_encode( 'short' ) ) );
-$check( '時刻のずれ', SignatureCodec::fresh( '1790000000', 1790000300 ) && ! SignatureCodec::fresh( '1790000000', 1790000301 ) && SignatureCodec::fresh( '1790000300', 1790000000 ) );
 
 // IP。
 $check( 'IPv4 の CIDR', IpRules::allowed( '192.0.2.200', array( '192.0.2.128/25' ) ) && ! IpRules::allowed( '192.0.2.10', array( '192.0.2.128/25' ) ) );
@@ -53,27 +25,12 @@ $check( '不正な IP は拒否', ! IpRules::allowed( 'not-an-ip', array( '0.0.0
 $check( '設定の形', IpRules::is_valid_entry( '10.0.0.0/8' ) && ! IpRules::is_valid_entry( '10.0.0.0/33' ) && ! IpRules::is_valid_entry( '10.0.0/8' ) && IpRules::is_valid_entry( '::1' ) && ! IpRules::is_valid_entry( '::1/129' ) );
 $check( '/0 は全部', IpRules::allowed( '8.8.8.8', array( '0.0.0.0/0' ) ) );
 
-// 接続コード（WordPress に依存しない部分）。
-$fields = array(
-	'v'          => 1,
-	'site'       => '試験のサイト',
-	'name'       => 'example',
-	'url'        => 'https://example.invalid/wp-json/ship-content/mcp',
-	'key_id'     => 'k0123456789abcdef',
-	'seed'       => base64_encode( str_repeat( "\1", 32 ) ),
-	'server_key' => base64_encode( $pk ),
-	'basic_auth' => 'gate:p@ss/+=',
-);
-$code = ConnectionCode::encode( $fields );
-$check( '接続コード：接頭辞と使える文字だけ', str_starts_with( $code, 'shipmcp1.' ) && 1 === preg_match( '/^shipmcp1\.[A-Za-z0-9_-]+$/', $code ) );
-$check( '接続コード：読み戻すと同じ', ConnectionCode::decode( $code ) === $fields );
-$check( '接続コード：文の中からも読める', ConnectionCode::decode( "例のサイトの接続コードです。\n" . $code . "\nよろしくお願いします" ) === $fields );
-$check( '接続コード：ないとき・壊れたとき', null === ConnectionCode::decode( 'コードなし' ) && null === ConnectionCode::decode( 'shipmcp1.@@@' ) && null === ConnectionCode::decode( 'shipmcp1.' . rtrim( strtr( base64_encode( 'not json' ), '+/', '-_' ), '=' ) ) );
-$check( '短い名前', 'example' === ConnectionCode::default_name( 'https://www.example.co.jp/wp-json/ship-content/mcp' ) && 'my-site-com' === ConnectionCode::default_name( 'http://my_site-com.check.example/x' ) && 'site' === ConnectionCode::default_name( 'not a url' ) );
+// つなぎ方の表示に使う値（WordPress に依存しない部分。0.9.36 で接続コードから分けた）。
+$check( '短い名前', 'example' === ConnectionInfo::default_name( 'https://www.example.co.jp/wp-json/ship-content/mcp' ) && 'my-site-com' === ConnectionInfo::default_name( 'http://my_site-com.check.example/x' ) && 'site' === ConnectionInfo::default_name( 'not a url' ) );
 $ep = 'http://stage.example.invalid/wp-json/ship-content/mcp';
-$check( '入口：https・別ホストに変えてよい', 'https://www.example.invalid/wp-json/ship-content/mcp' === ConnectionCode::normalize_url( 'https://www.example.invalid/wp-json/ship-content/mcp', $ep ) && $ep === ConnectionCode::normalize_url( $ep, $ep ) );
-$check( '入口：パス違い・ID 入り・別の方式は拒否', '' === ConnectionCode::normalize_url( 'https://www.example.invalid/wp-json/other', $ep ) && '' === ConnectionCode::normalize_url( 'https://u:p@www.example.invalid/wp-json/ship-content/mcp', $ep ) && '' === ConnectionCode::normalize_url( 'ftp://www.example.invalid/wp-json/ship-content/mcp', $ep ) && '' === ConnectionCode::normalize_url( 'https://www.example.invalid/wp-json/ship-content/mcp#x', $ep ) );
-$check( 'Basic 認証の形', ConnectionCode::valid_basic_auth( '' ) && ConnectionCode::valid_basic_auth( 'id:pw' ) && ! ConnectionCode::valid_basic_auth( 'nocolon' ) && ! ConnectionCode::valid_basic_auth( "id:pw\nx" ) );
+$check( '入口：https・別ホストに変えてよい', 'https://www.example.invalid/wp-json/ship-content/mcp' === ConnectionInfo::normalize_url( 'https://www.example.invalid/wp-json/ship-content/mcp', $ep ) && $ep === ConnectionInfo::normalize_url( $ep, $ep ) );
+$check( '入口：パス違い・ID 入り・別の方式は拒否', '' === ConnectionInfo::normalize_url( 'https://www.example.invalid/wp-json/other', $ep ) && '' === ConnectionInfo::normalize_url( 'https://u:p@www.example.invalid/wp-json/ship-content/mcp', $ep ) && '' === ConnectionInfo::normalize_url( 'ftp://www.example.invalid/wp-json/ship-content/mcp', $ep ) && '' === ConnectionInfo::normalize_url( 'https://www.example.invalid/wp-json/ship-content/mcp#x', $ep ) );
+$check( 'Basic 認証の形', ConnectionInfo::valid_basic_auth( '' ) && ConnectionInfo::valid_basic_auth( 'id:pw' ) && ! ConnectionInfo::valid_basic_auth( 'nocolon' ) && ! ConnectionInfo::valid_basic_auth( "id:pw\nx" ) );
 
 // Claude デスクトップの拡張機能（.mcpb）。トークンを貼るだけ。
 $m = DesktopExtension::manifest( 'example', '例のサイト', 'https://example.invalid/wp-json/ship-content/mcp', 'gate:pw', '9.9.9' );
@@ -100,64 +57,39 @@ if ( class_exists( 'ZipArchive' ) ) {
 // トークン。
 $tok = 'smcp_k0123456789abcdef_' . str_repeat( 'A', 42 ) . 'b';
 $check( 'トークンの形', null !== DeviceKeys::parse_token( $tok ) && 'k0123456789abcdef' === DeviceKeys::parse_token( $tok )['key_id'] && null === DeviceKeys::parse_token( 'smcp_k0123_abc' ) && null === DeviceKeys::parse_token( $tok . 'x' ) && null === DeviceKeys::parse_token( 'Bearer ' . $tok ) );
-$check( 'トークンのハッシュ（tok: 付き・64文字以内・秘密が違えば違う）', str_starts_with( DeviceKeys::token_hash( 'abc' ), 'tok:' ) && strlen( DeviceKeys::token_hash( 'abc' ) ) <= 64 && DeviceKeys::token_hash( 'abc' ) !== DeviceKeys::token_hash( 'abd' ) && DeviceKeys::is_token( array( 'public_key' => DeviceKeys::token_hash( 'x' ) ) ) && ! DeviceKeys::is_token( array( 'public_key' => base64_encode( $pk ) ) ) );
-$cfg = ConnectionCode::client_configs( 'ship-example', 'http://stage.example.invalid/wp-json/ship-content/mcp', $tok, "gate:p'w" );
+$check( 'トークンのハッシュ（tok: 付き・64文字以内・秘密が違えば違う）', str_starts_with( DeviceKeys::token_hash( 'abc' ), 'tok:' ) && strlen( DeviceKeys::token_hash( 'abc' ) ) <= 64 && DeviceKeys::token_hash( 'abc' ) !== DeviceKeys::token_hash( 'abd' ) && DeviceKeys::is_token( array( 'public_key' => DeviceKeys::token_hash( 'x' ) ) ) && ! DeviceKeys::is_token( array( 'public_key' => base64_encode( str_repeat( 'k', 32 ) ) ) ) && ! DeviceKeys::is_token( array( 'public_key' => 'inv:x' ) ) );
+$cfg = ConnectionInfo::client_configs( 'ship-example', 'http://stage.example.invalid/wp-json/ship-content/mcp', $tok, "gate:p'w" );
 $check( 'AI の設定：Claude Code の1行（トークン・Basic 認証・入口）', str_starts_with( $cfg['claude_code'], "claude mcp add --transport http --scope user 'ship-example' 'http://stage.example.invalid/wp-json/ship-content/mcp'" ) && str_contains( $cfg['claude_code'], "--header 'X-Ship-MCP-Token: " . $tok . "'" ) && str_contains( $cfg['claude_code'], "--header 'Authorization: Basic " . base64_encode( "gate:p'w" ) . "'" ) );
-$check( 'AI の設定：Codex（config.toml に足す）', str_contains( $cfg['codex'], '[mcp_servers.ship-example]' ) && str_contains( $cfg['codex'], 'url = "http://stage.example.invalid/wp-json/ship-content/mcp"' ) && str_contains( $cfg['codex'], '"X-Ship-MCP-Token" = "' . $tok . '"' ) && str_starts_with( $cfg['codex'], "cat >> ~/.codex/config.toml <<'EOF'" ) );
+$check( 'AI の設定：Codex（config.toml に足す）', str_contains( $cfg['codex'], '[mcp_servers.ship-example]' ) && str_contains( $cfg['codex'], 'url = "http://stage.example.invalid/wp-json/ship-content/mcp"' ) && str_contains( $cfg['codex'], '"X-Ship-MCP-Token" = "' . $tok . '"' ) && str_starts_with( $cfg['codex'], '[mcp_servers.ship-example]' ) );
 $j = json_decode( $cfg['json'], true );
 $check( 'AI の設定：mcpServers の形', 'http' === $j['mcpServers']['ship-example']['type'] && $tok === $j['mcpServers']['ship-example']['headers']['X-Ship-MCP-Token'] );
-$cfg2 = ConnectionCode::client_configs( 'ship-x', 'https://x.invalid/wp-json/ship-content/mcp', $tok, '' );
-$check( 'AI の設定：AI に貼る文はない（0.9.35）', ! isset( $cfg['prompt'] ) && ! isset( $cfg2['prompt'] ) && array( 'claude_code', 'codex', 'json' ) === array_keys( $cfg ) );
+$cfg2 = ConnectionInfo::client_configs( 'ship-x', 'https://x.invalid/wp-json/ship-content/mcp', $tok, '' );
+$check( 'AI の設定：AI に貼る文はない（0.9.35）。Antigravity の形がある（0.9.36）', ! isset( $cfg['prompt'] ) && ! isset( $cfg2['prompt'] ) && array( 'claude_code', 'codex', 'antigravity', 'antigravity_cli', 'json' ) === array_keys( $cfg ) );
+$check( 'AI の設定：Antigravity の CLI の1行（フラグが名前より前・トークン・Basic）', str_starts_with( $cfg['antigravity_cli'], "agy mcp add -H 'X-Ship-MCP-Token: " . $tok . "' -H 'Authorization: Basic " ) && str_ends_with( $cfg['antigravity_cli'], " 'ship-example' 'http://stage.example.invalid/wp-json/ship-content/mcp'" ) && "agy mcp add -H 'X-Ship-MCP-Token: " . $tok . "' 'ship-x' 'https://x.invalid/wp-json/ship-content/mcp'" === $cfg2['antigravity_cli'] );
+$ag = json_decode( $cfg['antigravity'], true );
+$check( 'AI の設定：Antigravity（serverUrl・headers。url・type は使わない）', 'http://stage.example.invalid/wp-json/ship-content/mcp' === $ag['mcpServers']['ship-example']['serverUrl'] && $tok === $ag['mcpServers']['ship-example']['headers']['X-Ship-MCP-Token'] && 'Basic ' . base64_encode( "gate:p'w" ) === $ag['mcpServers']['ship-example']['headers']['Authorization'] && ! isset( $ag['mcpServers']['ship-example']['url'] ) && ! isset( $ag['mcpServers']['ship-example']['type'] ) );
 $check( 'AI の設定：Basic 認証がなければ入れない', ! str_contains( $cfg2['claude_code'], 'Authorization' ) && ! str_contains( $cfg2['codex'], 'Authorization' ) );
 $check( '同梱の中継プログラムが bridge/ と同じ', file_get_contents( __DIR__ . '/../../ship-content-mcp/assets/bridge/ship-content-mcp-bridge.mjs' ) === file_get_contents( __DIR__ . '/../../bridge/ship-content-mcp-bridge.mjs' ) );
 
-// OAuth（ブラウザで許可する接続）。
-$inv = OAuth::new_invite_code();
-$check( 'OAuth：招待コードの形（4文字ずつ5組・見間違えやすい文字なし）', 1 === preg_match( '/^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){4}$/', $inv ) );
-$check( 'OAuth：招待コードは小文字・空白・全角のハイフンでも読める', str_replace( '-', '', $inv ) === OAuth::normalize_invite( ' ' . strtolower( str_replace( '-', '－', $inv ) ) . "\n" ) && '' === OAuth::normalize_invite( 'ABCD-EFGH' ) && '' === OAuth::normalize_invite( str_repeat( 'O', 20 ) ) );
-$check( 'OAuth：招待コードのハッシュ（inv: 付き・64文字以内）', str_starts_with( OAuth::invite_hash( 'A' ), 'inv:' ) && strlen( OAuth::invite_hash( str_repeat( 'A', 20 ) ) ) <= 64 && OAuth::invite_hash( 'A' ) !== OAuth::invite_hash( 'B' ) );
-$check(
-	'OAuth：行の種類',
-	'invite' === OAuth::kind( array( 'public_key' => 'inv:x' ) ) && 'oauth' === OAuth::kind( array( 'public_key' => 'oau:x' ) ) && 'token' === OAuth::kind( array( 'public_key' => 'tok:x' ) ) && 'key' === OAuth::kind( array( 'public_key' => base64_encode( $pk ) ) )
-);
-$check( 'OAuth：期限', OAuth::expired( array( 'expires_at' => '2000-01-01 00:00:00' ) ) && ! OAuth::expired( array( 'expires_at' => '2999-01-01 00:00:00' ) ) && ! OAuth::expired( array( 'expires_at' => null ) ) );
-$oauth_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Security/OAuth.php' );
-$check( 'OAuth：接続の期限は招待コードごとに選べる（1週間〜1年・1〜365日に収める・使うときは招待コードの値）', array( 7, 30, 90, 180, 365, OAuth::GRANT_UNLIMITED ) === array_keys( OAuth::GRANT_CHOICES ) && 30 === OAuth::grant_days( 30 ) && 365 === OAuth::grant_days( 999 ) && OAuth::GRANT_UNLIMITED === OAuth::grant_days( OAuth::GRANT_UNLIMITED ) && '3か月（90日）' === OAuth::grant_label( 90 ) && '45日' === OAuth::grant_label( 45 ) && str_starts_with( OAuth::grant_label( OAuth::GRANT_UNLIMITED ), '無期限' ) && OAuth::grant_expiry( array( 'expires_at' => null ) ) > time() + 3600 * 86400 && OAuth::grant_expiry( array( 'expires_at' => '2030-01-01 00:00:00' ) ) === strtotime( '2030-01-01 00:00:00 UTC' ) && ! OAuth::expired( array( 'expires_at' => null ) ) && str_contains( $oauth_src, 'expires_at = NULL, client = %s' ) && str_contains( $oauth_src, "self::grant_days( (int) ( \$row['grant_days'] ?? 0 ) )" ) && str_contains( $oauth_src, "'grant_days' => \$grant," ) );
+// つなぎ方はトークンだけ（0.9.36）：OAuth・署名・接続コード・Application Password の部品がない。
+$sec_dir = __DIR__ . '/../../ship-content-mcp/src/Security/';
+$gone    = array_filter( array( 'OAuth', 'OAuthServer', 'SignatureAuth', 'SignatureCodec', 'SiteKey', 'NonceStore', 'ConnectionCode' ), static fn( $c ) => file_exists( $sec_dir . $c . '.php' ) );
+$all_src = '';
+foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( __DIR__ . '/../../ship-content-mcp/src', FilesystemIterator::SKIP_DOTS ) ) as $f ) {
+	if ( str_ends_with( (string) $f, '.php' ) ) {
+		$all_src .= (string) file_get_contents( (string) $f );
+	}
+}
+$all_src .= (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/ship-content-mcp.php' );
+$check( 'つなぎ方はトークンだけ：古い部品のファイルがなく、どこからも使っていない', array() === $gone && 0 === preg_match( '/(OAuth|OAuthServer|SignatureAuth|SignatureCodec|SiteKey|NonceStore|ConnectionCode)::/', $all_src ) && ! str_contains( (string) file_get_contents( $sec_dir . 'TokenAuth.php' ), 'smcpo' ) );
+$set_src0 = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Core/Settings.php' );
+$gate_src = (string) file_get_contents( $sec_dir . 'AccessGate.php' );
 $inst_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Core/Installer.php' );
-$sp_src0  = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/SettingsPage.php' );
-$cli_src0 = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Cli/Command.php' );
-$check( 'OAuth：接続の期限の欄（表・発行の画面・WP-CLI）', str_contains( $inst_src, 'grant_days smallint(5) unsigned NOT NULL DEFAULT 0,' ) && str_contains( (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Core/Consts.php' ), 'public const DB_VERSION = 5;' ) && str_contains( $sp_src0, 'name="grant_days"' ) && str_contains( $sp_src0, 'OAuth::issue_invite( $user_id, $label, get_current_user_id(), null, $grant )' ) && str_contains( $cli_src0, "[--grant-days=<n>]" ) );
-$ver = str_repeat( 'a', 43 );
-$chl = rtrim( strtr( base64_encode( hash( 'sha256', $ver, true ) ), '+/', '-_' ), '=' );
-$check( 'OAuth：PKCE（S256）', OAuth::pkce_ok( $ver, $chl ) && ! OAuth::pkce_ok( $ver . 'b', $chl ) && ! OAuth::pkce_ok( 'short', $chl ) && ! OAuth::pkce_ok( $ver, '' ) );
-$check(
-	'OAuth：戻り先（このパソコンの中・アプリ専用の形だけ。https は設定で許したときだけ）',
-	OAuth::valid_redirect( 'http://127.0.0.1:53682/callback', false ) && OAuth::valid_redirect( 'http://localhost/callback', false ) && OAuth::valid_redirect( 'http://[::1]:8000/cb', false )
-	&& OAuth::valid_redirect( 'cursor://anysphere.cursor-mcp/oauth/callback', false ) && OAuth::valid_redirect( 'com.example.app:/oauth', false )
-	&& ! OAuth::valid_redirect( 'https://claude.ai/api/mcp/auth_callback', false ) && OAuth::valid_redirect( 'https://claude.ai/api/mcp/auth_callback', true )
-	&& ! OAuth::valid_redirect( 'http://evil.example/cb', true ) && ! OAuth::valid_redirect( 'http://127.0.0.1.evil.example/cb', false ) && ! OAuth::valid_redirect( 'http://user@127.0.0.1/cb', false )
-	&& ! OAuth::valid_redirect( 'javascript:alert(1)', true ) && ! OAuth::valid_redirect( 'data:text/html,x', true ) && ! OAuth::valid_redirect( 'file:///etc/passwd', true ) && ! OAuth::valid_redirect( 'http://127.0.0.1/cb#x', false ) && ! OAuth::valid_redirect( '', false )
-);
-$check(
-	'OAuth：Antigravity の戻り先（コードを画面に出すページ）は、Web 版の設定がオフでも受け付ける。決まった URL だけ（0.9.34）',
-	OAuth::valid_redirect( 'https://antigravity.google/oauth-callback', false ) && 'Antigravity' === OAuth::local_app( 'https://antigravity.google/oauth-callback' )
-	&& ! OAuth::valid_redirect( 'https://antigravity.google/oauth-callback/x', false ) && ! OAuth::valid_redirect( 'https://antigravity.google/oauth-callback?x=1', false ) && ! OAuth::valid_redirect( 'https://antigravity.google.com/oauth/callback', false )
-	&& ! OAuth::valid_redirect( 'http://antigravity.google/oauth-callback', false ) && ! OAuth::valid_redirect( 'https://evil.example/oauth-callback', false ) && '' === OAuth::local_app( 'https://claude.ai/api/mcp/auth_callback' )
-	&& OAuth::redirect_matches( 'https://antigravity.google/oauth-callback', array( 'https://antigravity.google/oauth-callback' ) ) && ! OAuth::redirect_matches( 'https://antigravity.google/oauth-callback2', array( 'https://antigravity.google/oauth-callback' ) )
-);
-$check(
-	'OAuth：戻り先の照合（ループバックはポートを問わない・パスは同じ）',
-	OAuth::redirect_matches( 'http://127.0.0.1:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && ! OAuth::redirect_matches( 'http://127.0.0.1:61000/other', array( 'http://127.0.0.1:53682/callback' ) )
-	&& ! OAuth::redirect_matches( 'http://localhost:61000/callback', array( 'http://127.0.0.1:53682/callback' ) ) && OAuth::redirect_matches( 'cursor://a/cb', array( 'cursor://a/cb' ) ) && ! OAuth::redirect_matches( 'cursor://a/cb2', array( 'cursor://a/cb' ) )
-);
-$srv_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Security/OAuthServer.php' );
-$check(
-	'OAuth：AI がコマンドで鍵を受け取る形（approve・device_code）と AI に貼る文はない。許可の画面は「アプリで接続を押した」前提（0.9.35）',
-	! method_exists( OAuth::class, 'pm_prompt' ) && ! method_exists( OAuth::class, 'helper_script' ) && ! method_exists( OAuth::class, 'exchange_device' ) && ! defined( OAuth::class . '::DEVICE_GRANT' )
-	&& ! str_contains( $srv_src, "'/oauth/approve'" ) && ! str_contains( $srv_src, 'device_code' ) && ! str_contains( $srv_src, '「許可した」' ) && str_contains( $srv_src, '自分で AI のアプリにこのサイトを登録して「接続」' )
-);
-$oauth_src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/ship-content-mcp/src/Security/OAuth.php' );
-$check( 'OAuth：アクセストークンは接続の期限まで（1時間で切らない）', str_contains( $oauth_src, '$access_to = $grant_exp;' ) && ! str_contains( $oauth_src, 'ACCESS_TTL' ) );
+$check( 'つなぎ方はトークンだけ：設定に OAuth・署名・Application Password の項目がなく、入口はトークンだけを通す', ! str_contains( $set_src0, "'auth_oauth'             =>" ) && ! str_contains( $set_src0, "'auth_signature'         =>" ) && ! str_contains( $set_src0, "'auth_app_password'      =>" ) && str_contains( $set_src0, "'token_http'             => true," ) && str_contains( $gate_src, 'if ( \'token\' !== $method ) {' ) );
+$check( 'DB の版 6：古いつなぎ方の表・サイトの鍵を消し、トークンでない行を止める', str_contains( (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Core/Consts.php' ), 'public const DB_VERSION = 6;' ) && str_contains( $inst_src, "DeviceKeys::revoke_non_tokens( 0 );" ) && str_contains( $inst_src, "array( 'oauth_clients', 'oauth_tokens', 'nonces' )" ) && str_contains( $inst_src, "delete_option( 'ship_content_mcp_site_key' );" ) && ! str_contains( $inst_src, 'CREATE TABLE {$nonces}' ) );
+$sp_src0 = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/SettingsPage.php' );
+$check( '接続タブはトークンの発行と拡張機能のダウンロードだけ（招待コード・接続コード・公開鍵の登録はない）', str_contains( $sp_src0, "'トークンを発行する'" ) && str_contains( $sp_src0, 'extension_section( $endpoint )' ) && ! str_contains( $sp_src0, 'invite_section' ) && ! str_contains( $sp_src0, 'issue_section' ) && ! str_contains( $sp_src0, 'ship_content_mcp_add_key' ) );
+
 $fix_ok = true;
 foreach ( array_keys( \ShipContentMcp\Core\DomainError::MESSAGES ) as $c ) {
 	$f       = \ShipContentMcp\Core\DomainError::FIX[ $c ] ?? null;
@@ -175,7 +107,7 @@ $check(
 	array() === array_filter( $tool_short, static fn( $t ) => ! str_contains( $ins, $t ) ) && str_contains( $ins, 'photo / image' ) && str_contains( $ins, 'attachment_id' ) && str_contains( $ins, 'ブラウザで代わりをしない' ) && mb_strlen( $ins ) <= 600
 );
 $steps = implode( "\n", \ShipContentMcp\MCP\Abilities::STEPS );
-$check( '最初のツール（list-post-types）の返事の手順に、写真の登録から保存までがある', str_contains( $steps, 'get-upload-url' ) && str_contains( $steps, 'prepare-upload → upload-chunk → finish-upload' ) && str_contains( $steps, 'validate-draft' ) && str_contains( $steps, 'create-draft' ) && str_contains( $steps, 'update-draft' ) && str_contains( \ShipContentMcp\MCP\Abilities::IMAGE_HINT, 'get-upload-url' ) );
+$check( '最初のツール（list-post-types）の返事の手順に、元の記事の読み取り・写真の取り込み→確かめ→加工→登録・保存までがある（0.9.36）', str_contains( $steps, 'read-source' ) && str_contains( $steps, 'stage-photo' ) && str_contains( $steps, 'view-photo' ) && str_contains( $steps, 'edit-photo' ) && str_contains( $steps, 'register-photo' ) && str_contains( $steps, 'get-upload-url' ) && str_contains( $steps, 'validate-draft' ) && str_contains( $steps, 'create-draft' ) && str_contains( $steps, 'update-draft' ) && str_contains( \ShipContentMcp\MCP\Abilities::IMAGE_HINT, 'register-photo' ) && str_contains( $steps, 'source_url' ) );
 $abil_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/MCP/Abilities.php' );
 $check( '写真の4つのツールの説明に英語の言葉（Upload a photo / image）があり、ない名前（upload-local-image）を書かない', 4 === substr_count( $abil_src, "'Upload a photo / image" ) && ! str_contains( $abil_src, 'upload-local-image' ) && ! str_contains( $ins, 'upload-local-image' ) );
 
@@ -189,8 +121,9 @@ $pg = \ShipContentMcp\MCP\Abilities::photo_guide( 12 );
 $pgs = implode( "\n", array_merge( $pg['by_source'], $pg['when_stuck'] ) );
 $check(
 	'写真の出どころ別の手順と、取り込めないときの案内（0.9.8）：方法の順番・次の方法に移る・誤りのコード・最後は写真なしで下書き・管理画面で代わりをしない',
-	5 === count( $pg['by_source'] ) && str_contains( $pg['by_source'][0], 'import-image-url' ) && str_contains( $pg['by_source'][1], 'get-upload-url' ) && str_contains( $pg['by_source'][2], 'how_to_send' ) && str_contains( $pg['by_source'][3], '制作担当者に' ) && str_contains( $pg['by_source'][4], '写真なしで下書き' )
+	5 === count( $pg['by_source'] ) && str_contains( $pg['by_source'][0], 'stage-photo' ) && str_contains( $pg['by_source'][1], 'get-upload-url' ) && str_contains( $pg['by_source'][1], 'to_stage' ) && str_contains( $pg['by_source'][2], 'how_to_send' ) && str_contains( $pg['by_source'][2], 'register-photo' ) && str_contains( $pg['by_source'][3], '制作担当者に' ) && str_contains( $pg['by_source'][4], '写真なしで下書き' )
 	&& str_contains( $pgs, '2回失敗したら' ) && str_contains( $pgs, 'MEDIA-001' ) && str_contains( $pgs, 'MEDIA-002' ) && str_contains( $pgs, 'MEDIA-003' ) && str_contains( $pgs, '12MB' ) && str_contains( $pgs, '管理画面・ログイン・ブラウザで代わりに上げない' )
+	&& str_contains( $pgs, 'PHOTO-001' ) && str_contains( $pgs, 'PHOTO-002' ) && str_contains( $pgs, 'PHOTO-003' ) && str_contains( $pgs, '画像が見えない' )
 	&& str_contains( $abil_src, "'photos' => self::photo_guide(" ) && str_contains( $ins, 'meta.photos' )
 );
 $sl_src  = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Content/StructureLock.php' );
@@ -264,7 +197,8 @@ $check(
 	&& 2 === substr_count( $abil_src, 'self::review_warnings(' ) && str_contains( $ins, 'review-draft' ) && str_contains( \ShipContentMcp\Content\DraftReview::save_warning( 2 ), 'review-draft' )
 );
 $us_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/UploadService.php' );
-$check( '写真の URL から取り込む：wp_safe_remote_get・http(s) だけ・大きさの上限・中身で判定・ホスト名だけ記録', str_contains( $us_src, 'wp_safe_remote_get(' ) && str_contains( $us_src, "array( 'http', 'https' )" ) && str_contains( $us_src, 'wp_http_validate_url( $url )' ) && str_contains( $us_src, "'limit_response_size' => \$max + 1" ) && str_contains( $us_src, 'ImageSniff::sniff( substr( $body, 0, 16 ) )' ) && in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
+$rf_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/RemoteFetch.php' );
+$check( '写真の URL から取り込む：wp_safe_remote_get・http(s) だけ・ユーザー名なし・大きさの上限・中身で判定・ホスト名だけ記録（0.9.36 で RemoteFetch に分けた）', str_contains( $rf_src, 'wp_safe_remote_get(' ) && str_contains( $rf_src, "array( 'http', 'https' )" ) && str_contains( $rf_src, 'wp_http_validate_url( $url )' ) && str_contains( $rf_src, "isset( \$parts['user'] )" ) && str_contains( $rf_src, "'limit_response_size' => \$max_bytes + 1" ) && str_contains( $us_src, 'RemoteFetch::get(' ) && str_contains( $us_src, 'ImageSniff::sniff( substr( $got[\'body\'], 0, 16 ) )' ) && in_array( 'ship-content/import-image-url', \ShipContentMcp\MCP\Abilities::TOOLS, true ) );
 
 // 使い方タブ：使う画像がすべてあり、文にサイト固有の名前がない。
 $help_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/HelpPage.php' );
@@ -274,7 +208,7 @@ $missing   = array_filter( $help_imgs, static fn( $n ) => ! is_file( __DIR__ . '
 preg_match( "/IMAGES = array\\((.*?)\\);/s", $help_src, $im );
 preg_match_all( "/'([a-z0-9_]+)'/", $im[1] ?? '', $listed );
 $check( '使い方タブ：使う画像がすべて assets/help にあり、一覧（IMAGES）とそろっている', count( $help_imgs ) >= 10 && array() === $missing && array() === array_diff( $help_imgs, $listed[1] ) && array() === array_diff( $listed[1], $help_imgs ) );
-$check( '使い方タブ：取説の文にサイト名・ドメイン・入口の URL を差し込まない（どの案件でも同じ文。期限の日数だけ設定の値）', ! str_contains( $help_src, '{site}' ) && ! str_contains( $help_src, '{https}' ) && ! str_contains( $help_src, '{endpoint}' ) && ! str_contains( $help_src, 'get_bloginfo' ) && ! str_contains( $help_src, 'home_url' ) && ! preg_match( '/esc_html\\( \\$endpoint/', $help_src ) && str_contains( $help_src, '{invite_days}' ) && str_contains( $help_src, "ENTRY_EXAMPLE = 'https://（サイトのドメイン）/wp-json/ship-content/mcp'" ) );
+$check( '使い方タブ：取説の文にサイト名・ドメイン・入口の URL を差し込まない（どの案件でも同じ文。0.9.36 で招待コードの日数もなくした）', ! str_contains( $help_src, '{site}' ) && ! str_contains( $help_src, '{https}' ) && ! str_contains( $help_src, '{endpoint}' ) && ! str_contains( $help_src, 'get_bloginfo' ) && ! str_contains( $help_src, 'home_url' ) && ! preg_match( '/esc_html\\( \\$endpoint/', $help_src ) && ! str_contains( $help_src, '{invite_days}' ) && str_contains( $help_src, '{keys_url}' ) && str_contains( $help_src, "ENTRY_EXAMPLE = 'https://（サイトのドメイン）/wp-json/ship-content/mcp'" ) );
 $sp_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Admin/SettingsPage.php' );
 $pm_left = array();
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( __DIR__ . '/../../ship-content-mcp/src' ) ) as $pf ) {

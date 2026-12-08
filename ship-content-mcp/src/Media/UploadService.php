@@ -151,40 +151,12 @@ final class UploadService {
 	public function import_url( array $in ): array {
 		$post_type = (string) ( $in['post_type'] ?? '' );
 		PostTypes::assert_writable( $post_type );
-		$url    = trim( (string) ( $in['url'] ?? '' ) );
-		$parts  = wp_parse_url( $url );
-		$scheme = is_array( $parts ) ? strtolower( (string) ( $parts['scheme'] ?? '' ) ) : '';
-		$host   = is_array( $parts ) ? strtolower( (string) ( $parts['host'] ?? '' ) ) : '';
-		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) || '' === $host || isset( $parts['user'] ) || isset( $parts['pass'] ) || false === wp_http_validate_url( $url ) ) {
-			throw new DomainError( 'MEDIA-003', 'url not allowed: ' . $host, false, '取り込めない URL です（誰でも開ける http・https の URL だけ。このサーバーの中や社内のネットワークの宛先は読みません）' );
-		}
 		$parent = self::check_parent( (int) ( $in['attach_to_post_id'] ?? 0 ), $post_type );
-		$max    = (int) Settings::get()['media_max_mb'] * 1024 * 1024;
-		$res    = wp_safe_remote_get(
-			$url,
-			array(
-				'timeout'             => 20,
-				'redirection'         => 3,
-				'limit_response_size' => $max + 1,
-				'user-agent'          => 'ShipContentMCP/' . SHIP_CONTENT_MCP_VERSION . '; ' . home_url( '/' ),
-				'headers'             => array( 'Accept' => 'image/jpeg, image/png, image/webp' ),
-			)
-		);
-		if ( is_wp_error( $res ) ) {
-			throw new DomainError( 'MEDIA-003', 'fetch failed (' . $host . '): ' . $res->get_error_code(), true, '写真の URL を読めませんでした（' . $res->get_error_code() . '）。手元に写真があるなら get-upload-url で送ってください' );
-		}
-		$code = (int) wp_remote_retrieve_response_code( $res );
-		if ( 200 !== $code ) {
-			throw new DomainError( 'MEDIA-003', 'fetch http ' . $code . ' (' . $host . ')', 429 === $code || $code >= 500, '写真の URL が ' . $code . ' を返しました' . ( in_array( $code, array( 401, 403 ), true ) ? '（ログインが要る URL は読めません。写真を手元に保存して get-upload-url で送ってください）' : '' ) );
-		}
-		$body = (string) wp_remote_retrieve_body( $res );
-		if ( '' === $body || strlen( $body ) > $max ) {
-			throw new DomainError( 'MEDIA-002', 'size out of range: ' . strlen( $body ), false, '写真が空か、上限（' . (int) Settings::get()['media_max_mb'] . 'MB）を超えています' );
-		}
-		$mime = ImageSniff::sniff( substr( $body, 0, 16 ) );
-		if ( null === $mime ) {
-			throw new DomainError( 'MEDIA-002', 'not an allowed image (' . $host . ')', false, 'その URL の中身は JPEG・PNG・WebP の画像ではありません（写真のページではなく、写真そのものの URL を渡してください）' );
-		}
+		$got    = self::fetch_image( (string) ( $in['url'] ?? '' ) );
+		$body   = $got['body'];
+		$host   = $got['host'];
+		$parts  = $got['parts'];
+		$mime   = $got['mime'];
 		$ext  = array(
 			'image/jpeg' => 'jpg',
 			'image/png'  => 'png',
@@ -222,6 +194,34 @@ final class UploadService {
 			'data'     => $stored['data'] + array( 'source_host' => $host ),
 			'warnings' => $stored['warnings'],
 			'log'      => array( 'post_id' => $stored['id'] ),
+		);
+	}
+
+	/**
+	 * 写真の URL を読み、JPEG・PNG・WebP か確かめる（import-image-url・stage-photo・read-source から使う）。
+	 *
+	 * @return array{body:string,host:string,parts:array<string,mixed>,mime:string}
+	 * @throws DomainError
+	 */
+	public static function fetch_image( string $url ): array {
+		$max = (int) Settings::get()['media_max_mb'] * 1024 * 1024;
+		try {
+			$got = RemoteFetch::get( $url, $max, 'image/jpeg, image/png, image/webp' );
+		} catch ( DomainError $e ) {
+			if ( str_starts_with( $e->admin_detail(), 'size out of range' ) ) {
+				throw new DomainError( 'MEDIA-002', $e->admin_detail(), false, '写真が空か、上限（' . (int) Settings::get()['media_max_mb'] . 'MB）を超えています' );
+			}
+			throw new DomainError( $e->error_code(), $e->admin_detail(), $e->retryable(), $e->getMessage() . '。写真そのものの、誰でも開ける URL か確かめてください（手元に写真があるなら get-upload-url で送れます）' );
+		}
+		$mime = ImageSniff::sniff( substr( $got['body'], 0, 16 ) );
+		if ( null === $mime ) {
+			throw new DomainError( 'MEDIA-002', 'not an allowed image (' . $got['host'] . ')', false, 'その URL の中身は JPEG・PNG・WebP の画像ではありません（写真のページではなく、写真そのものの URL を渡してください）' );
+		}
+		return array(
+			'body'  => $got['body'],
+			'host'  => $got['host'],
+			'parts' => $got['parts'],
+			'mime'  => $mime,
 		);
 	}
 

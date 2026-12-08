@@ -16,7 +16,6 @@ use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\DeviceKeys;
 use ShipContentMcp\Security\IpRules;
-use ShipContentMcp\Security\SiteKey;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -36,7 +35,6 @@ final class Diagnostics {
 
 		$add( 'wp', 'WordPress', version_compare( (string) $wp_version, '6.9', '>=' ) ? 'ok' : 'ng', (string) $wp_version . '（6.9 以上が必要）', version_compare( (string) $wp_version, '6.9', '>=' ) ? '' : 'WordPress を 6.9 以上に更新してください' );
 		$add( 'php', 'PHP', version_compare( PHP_VERSION, '8.1', '>=' ) ? 'ok' : 'ng', PHP_VERSION . '（' . PHP_SAPI . '）', version_compare( PHP_VERSION, '8.1', '>=' ) ? '' : 'サーバーの管理画面で PHP 8.1 以上に切り替えてください' );
-		$add( 'sodium', '署名の計算（sodium）', $d['sodium'] ? 'ok' : 'ng', $d['sodium'] ? '使える' : '使えません（署名方式が使えません）', $d['sodium'] ? '' : 'PHP の sodium を有効にしてください（ホスティング会社に確認）' );
 		$add( 'acf', 'ACF', $d['acf_active'] ? 'ok' : 'warn', $d['acf_active'] ? $d['acf_version'] : '有効ではありません（入力欄の構造を読めません）', $d['acf_active'] ? '' : 'ACF（Advanced Custom Fields）を有効にしてください' );
 		$add( 'abilities', 'Abilities API', $d['abilities_api'] ? 'ok' : 'ng', $d['abilities_api'] ? 'コアにあります' : 'ありません（WordPress 6.9 以上が必要）', $d['abilities_api'] ? '' : 'WordPress を 6.9 以上に更新してください' );
 		$add( 'adapter', '公式 MCP Adapter', $d['adapter_active'] ? 'ok' : 'ng', $d['adapter_active'] ? '有効（' . ( '' !== $d['adapter_version'] ? $d['adapter_version'] : '版不明' ) . '）' : '入っていないか、無効です（プラグイン「MCP Adapter」を入れて有効にしてください）', $d['adapter_active'] ? '' : 'プラグイン「MCP Adapter」（WordPress.org）を入れて有効にしてください' );
@@ -77,12 +75,16 @@ final class Diagnostics {
 
 		// 通信経路。
 		$https_home = 0 === strpos( (string) get_option( 'home' ), 'https://' );
-		$add( 'https', 'サイトの URL', $https_home ? 'ok' : 'warn', (string) get_option( 'home' ) . ( $https_home ? '' : '（HTTP。Application Password は使えません。署名方式を使ってください）' ), $https_home ? '' : '制作担当者には署名方式（中継プログラム）を使ってもらってください' );
-		$app_pw = function_exists( 'wp_is_application_passwords_available' ) && wp_is_application_passwords_available();
-		$add( 'app_password', 'Application Password', $app_pw ? 'ok' : 'info', $app_pw ? 'このリクエストでは使えます' : 'このリクエストでは使えません（HTTPS でないなど）' );
+		if ( $https_home ) {
+			$add( 'https', 'サイトの URL', 'ok', (string) get_option( 'home' ) );
+		} elseif ( $settings['token_http'] ) {
+			$add( 'https', 'サイトの URL', 'warn', (string) get_option( 'home' ) . '（HTTP。トークンと記事の文が暗号化されずに流れます）', '公開前の確認用 URL だけで使い、公開するときは「接続」タブの「公開の前に片付ける」で止めて、プラグインごと外してください。https:// の入口があれば、トークンを発行するときに入口の URL を https:// にしてください' );
+		} else {
+			$add( 'https', 'サイトの URL', 'ng', (string) get_option( 'home' ) . '（HTTP。「トークンを HTTP でも受け付ける」が切なので、この入口ではつなげません）', 'https:// の入口を使うか、基本設定で「トークンを HTTP でも受け付ける」を有効にしてください' );
+		}
 		if ( $include_request ) {
 			$basic = isset( $_SERVER['PHP_AUTH_USER'] ) || isset( $_SERVER['HTTP_AUTHORIZATION'] ) || isset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
-			$add( 'basic_auth', 'サーバーの Basic 認証', $basic ? 'warn' : 'ok', $basic ? 'この画面の表示に Authorization が付いています（Basic 認証のあるサイト）。Application Password とぶつかるので、署名方式を使ってください' : '見当たりません', $basic ? 'Application Password とぶつかるので、制作担当者には署名方式を使ってもらってください' : '' );
+			$add( 'basic_auth', 'サーバーの Basic 認証', $basic ? 'info' : 'ok', $basic ? 'この画面の表示に Authorization が付いています（Basic 認証のあるサイト）' : '見当たりません', $basic ? 'AI のアプリが呼ぶ MCP の入口（/wp-json/ship-content/）を、サーバーの設定で Basic 認証の例外にしてください（使い方（管理者向け）の「Basic 認証のあるサイト」）。例外にできないときは、トークンを発行するときに Basic 認証の「ID:パスワード」も入れます' : '' );
 			$ip = IpRules::remote_addr();
 			$add( 'remote_addr', 'この画面を開いた接続元（REMOTE_ADDR）', 'info', '' !== $ip ? $ip : '不明' );
 		}
@@ -114,13 +116,11 @@ final class Diagnostics {
 			}
 		}
 		$add( 'operators', 'MCP を使えるユーザー', 0 === count( $users ) ? 'warn' : ( $bad > 0 ? 'warn' : 'ok' ), count( $users ) . '人' . ( $bad > 0 ? '（うち ' . $bad . '人は権限が強すぎるなどで使えません）' : '' ), 0 === count( $users ) ? '「ユーザー → 新規追加」で、権限グループ「' . Consts::ROLE_LABEL . '」のユーザーを制作担当者ごとに作ってください' : ( $bad > 0 ? '権限の強いユーザーではなく、' . Consts::ROLE_LABEL . ' だけのユーザーを使ってください' : '' ) );
-		$add( 'keys', '有効な端末の鍵', 'info', DeviceKeys::count_active() . '件' );
-		$fp = SiteKey::fingerprint();
-		$add( 'site_key', 'サイトの鍵（応答の署名）', '' !== $fp ? 'ok' : 'ng', '' !== $fp ? '指紋 ' . $fp : 'ありません', '' !== $fp ? '' : 'プラグインを一度無効にして、有効にし直してください' );
+		$add( 'keys', '有効なトークン', 'info', DeviceKeys::count_active() . '件' );
 
 		// 表。
 		$missing_tables = array();
-		foreach ( array( 'keys', 'nonces', 'log', 'idem', 'uploads', 'chunks' ) as $t ) {
+		foreach ( array( 'keys', 'log', 'idem', 'uploads', 'chunks' ) as $t ) {
 			$name = Installer::table( $t );
 			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $name ) ) !== $name ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				$missing_tables[] = $t;

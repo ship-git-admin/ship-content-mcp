@@ -1,6 +1,6 @@
 <?php
 /**
- * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|invite|token|issue|add|revoke]|prelaunch [--yes]|cleanup-tests [--yes]
+ * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|token|revoke]|prelaunch [--yes]|cleanup-tests [--yes]
  *
  * selftest は読み取りが中心。書くのは、使い捨て番号の表への試験の行だけ（最後に消す）。ユーザー・投稿・鍵は作らない。
  *
@@ -23,13 +23,10 @@ use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\AuditLog;
-use ShipContentMcp\Security\ConnectionCode;
+use ShipContentMcp\Security\ConnectionInfo;
 use ShipContentMcp\Security\DeviceKeys;
 use ShipContentMcp\Security\IpRules;
-use ShipContentMcp\Security\NonceStore;
 use ShipContentMcp\Security\RequestContext;
-use ShipContentMcp\Security\SignatureCodec;
-use ShipContentMcp\Security\SiteKey;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -268,43 +265,34 @@ final class Command {
 		$s['enabled'] = false;
 		Settings::save( $s );
 		AuditLog::write( 'admin', 'ok', '', 'prelaunch cleanup via cli: revoked ' . $count . ', disabled', array( 'auth' => 'cli' ) );
-		\WP_CLI::success( 'トークン・鍵を ' . $count . ' 件止め、MCP を止めました。続けて：wp plugin delete ship-content-mcp mcp-adapter --deactivate' );
+		\WP_CLI::success( 'トークンを ' . $count . ' 件止め、MCP を止めました。続けて：wp plugin delete ship-content-mcp mcp-adapter --deactivate' );
 	}
 
 	/**
-	 * 端末の鍵の一覧・登録・停止（公開鍵は指紋だけを表示。秘密鍵は受け付けない）。
+	 * トークンの一覧・発行・停止（トークンは発行のときだけ表示。サイトにはハッシュだけ）。
 	 *
 	 * ## OPTIONS
 	 *
 	 * [<action>]
-	 * : list / invite / token / issue / add / revoke（invite は招待コード（ブラウザで許可する接続）、token はトークン、issue は接続コードの発行。どれもこの1回だけ表示する）
+	 * : list / token / revoke（token はトークンの発行。この1回だけ表示する）
 	 * ---
 	 * default: list
 	 * ---
 	 *
 	 * [--for-user=<id>]
-	 * : invite・token・issue・add のとき：使うユーザーの ID（Content MCP Operator のユーザー。invite・token では new で MCP 用のユーザーを作る）
+	 * : token のとき：使うユーザーの ID（Content MCP Operator のユーザー。new で MCP 用のユーザーを作る）
 	 *
 	 * [--label=<label>]
-	 * : invite・token・issue・add のとき：制作担当者・端末の名前
-	 *
-	 * [--days=<n>]
-	 * : invite のとき：招待コードの期限（日。既定は設定の値、初期 7）
-	 *
-	 * [--grant-days=<n>]
-	 * : invite のとき：許可したあとの接続の期限（日。1〜365 か unlimited＝無期限。既定は設定の値、初期 90。画面の選択肢は 7・30・90・180・365・無期限）
+	 * : token のとき：制作担当者の名前
 	 *
 	 * [--entry-url=<url>]
-	 * : invite・token・issue のとき：コマンドに入れる入口（既定はこのサイトの入口。https の入口に変えるときに使う。パスは変えない。WP-CLI の --url とは別）
+	 * : token のとき：設定に入れる入口（既定はこのサイトの入口。https の入口に変えるときに使う。パスは変えない。WP-CLI の --url とは別）
 	 *
 	 * [--basic-auth-stdin]
-	 * : token・issue のとき：サーバーの Basic 認証（ID:パスワード）を標準入力から読んで、コマンド・コードに入れる（コマンドの履歴に残さないため。サーバーには保存しない）
-	 *
-	 * [--public-key=<base64>]
-	 * : add のとき：中継プログラムの keygen が表示した公開鍵
+	 * : token のとき：サーバーの Basic 認証（ID:パスワード）を標準入力から読んで、設定の例に入れる（コマンドの履歴に残さないため。サーバーには保存しない）
 	 *
 	 * [--key-id=<id>]
-	 * : revoke のとき：止める鍵の ID
+	 * : revoke のとき：止めるトークンの鍵 ID
 	 *
 	 * [--format=<format>]
 	 * : list のとき：table / json / csv / yaml
@@ -314,64 +302,15 @@ final class Command {
 	 */
 	public function keys( array $args, array $assoc ): void {
 		$action = $args[0] ?? 'list';
-		if ( 'invite' === $action ) {
-			$user_id = $this->cli_user( (string) ( $assoc['for-user'] ?? '' ) );
-			$endpoint = \ShipContentMcp\MCP\Server::endpoint();
-			$url      = ConnectionCode::normalize_url( '' === (string) ( $assoc['entry-url'] ?? '' ) ? $endpoint : (string) $assoc['entry-url'], $endpoint );
-			if ( '' === $url ) {
-				\WP_CLI::error( '入口の URL が違います（パスは ' . (string) wp_parse_url( $endpoint, PHP_URL_PATH ) . ' のままにしてください）' );
-			}
-			try {
-				$inv = \ShipContentMcp\Security\OAuth::issue_invite( $user_id, (string) ( $assoc['label'] ?? '' ), get_current_user_id(), isset( $assoc['days'] ) ? (int) $assoc['days'] : null, isset( $assoc['grant-days'] ) ? ( 'unlimited' === strtolower( (string) $assoc['grant-days'] ) ? \ShipContentMcp\Security\OAuth::GRANT_UNLIMITED : (int) $assoc['grant-days'] ) : null );
-			} catch ( \InvalidArgumentException $e ) {
-				\WP_CLI::error( $e->getMessage() );
-			}
-			AuditLog::write( 'admin', 'ok', '', 'invite issued via cli for user #' . $user_id . ' grant ' . $inv['grant_days'] . 'd', array( 'key_id' => $inv['key_id'], 'auth' => 'cli' ) );
-			\WP_CLI::log( 'SHIP_MCP_KEY_ID=' . $inv['key_id'] );
-			\WP_CLI::log( '接続の期限：' . ( \ShipContentMcp\Security\OAuth::GRANT_UNLIMITED === $inv['grant_days'] ? '無期限（止めるまで）' : '許可した日から ' . $inv['grant_days'] . ' 日' ) );
-			\WP_CLI::log( '① 入口の URL（制作担当者が AI のアプリの設定に登録する）：' );
-			\WP_CLI::line( $url );
-			\WP_CLI::log( '② 招待コード（この1回だけ表示。制作担当者は、アプリで「接続」を押すと開くブラウザの「接続の許可」の画面に入れる。AI の会話には貼らない。' . $inv['expires_at'] . ' UTC まで・1回だけ）：' );
-			\WP_CLI::line( $inv['code'] );
-			\WP_CLI::log( 'アプリごとの手順は、管理画面の「使い方（制作担当者向け）」にあります。' );
-			\WP_CLI::success( '発行しました' );
-			return;
-		}
 		if ( 'token' === $action ) {
-			$who = (string) ( $assoc['for-user'] ?? '' );
-			if ( 'new' === $who ) {
-				$login = 'mcp-operator';
-				for ( $i = 2; username_exists( $login ) && $i < 100; $i++ ) {
-					$login = 'mcp-operator-' . $i;
-				}
-				$created = wp_insert_user(
-					array(
-						'user_login'   => $login,
-						'user_pass'    => wp_generate_password( 40, true, true ),
-						'display_name' => 'MCP 用ユーザー',
-						'role'         => Consts::ROLE,
-					)
-				);
-				if ( is_wp_error( $created ) ) {
-					\WP_CLI::error( 'MCP 用のユーザーを作れませんでした：' . $created->get_error_message() );
-				}
-				$user_id = (int) $created;
-				AuditLog::write( 'admin', 'ok', '', 'operator user created via cli: ' . $login, array( 'auth' => 'cli' ) );
-				\WP_CLI::log( 'MCP 用のユーザーを作りました：' . $login . '（ID ' . $user_id . '）' );
-			} else {
-				$user_id = (int) $who;
-			}
-			$why = AccessGate::user_problem( $user_id );
-			if ( '' !== $why ) {
-				\WP_CLI::error( 'このユーザーは MCP を使えません：' . $why );
-			}
+			$user_id  = $this->cli_user( (string) ( $assoc['for-user'] ?? '' ) );
 			$endpoint = \ShipContentMcp\MCP\Server::endpoint();
-			$url      = ConnectionCode::normalize_url( '' === (string) ( $assoc['entry-url'] ?? '' ) ? $endpoint : (string) $assoc['entry-url'], $endpoint );
+			$url      = ConnectionInfo::normalize_url( '' === (string) ( $assoc['entry-url'] ?? '' ) ? $endpoint : (string) $assoc['entry-url'], $endpoint );
 			if ( '' === $url ) {
 				\WP_CLI::error( '入口の URL が違います（パスは ' . (string) wp_parse_url( $endpoint, PHP_URL_PATH ) . ' のままにしてください）' );
 			}
 			$basic = isset( $assoc['basic-auth-stdin'] ) ? trim( (string) stream_get_contents( STDIN ) ) : '';
-			if ( ! ConnectionCode::valid_basic_auth( $basic ) ) {
+			if ( ! ConnectionInfo::valid_basic_auth( $basic ) ) {
 				\WP_CLI::error( 'Basic 認証は「ID:パスワード」の形にしてください' );
 			}
 			try {
@@ -380,82 +319,45 @@ final class Command {
 				\WP_CLI::error( $e->getMessage() );
 			}
 			AuditLog::write( 'admin', 'ok', '', 'token issued via cli for user #' . $user_id, array( 'key_id' => $t['key_id'], 'auth' => 'cli' ) );
-			$cfg = ConnectionCode::client_configs( 'ship-' . ConnectionCode::default_name( $url ), $url, $t['token'], $basic );
+			$cfg = ConnectionInfo::client_configs( 'ship-' . ConnectionInfo::default_name( $url ), $url, $t['token'], $basic );
 			\WP_CLI::log( 'SHIP_MCP_KEY_ID=' . $t['key_id'] );
-			\WP_CLI::log( 'トークン（この1回だけ表示。合鍵と同じなので、共有のチャンネルに貼らない）：' );
+			\WP_CLI::log( '① 入口の URL：' );
+			\WP_CLI::line( $url );
+			\WP_CLI::log( '② トークン（この1回だけ表示。合鍵と同じなので、共有のチャンネル・AI の会話に貼らない）：' );
 			\WP_CLI::line( $t['token'] );
-			\WP_CLI::log( '--- Claude Code に登録するコマンド（制作担当者がターミナル・PowerShell に貼って実行する） ---' );
+			\WP_CLI::log( 'アプリごとの入れ方は、管理画面の「使い方（制作担当者向け）」にあります（ChatGPT のアプリはヘッダー X-Ship-MCP-Token に ②、Claude のアプリは拡張機能を入れて ② を貼る）。' );
+			\WP_CLI::log( '--- Antigravity（mcp_config.json の mcpServers に足す） ---' );
+			\WP_CLI::log( $cfg['antigravity'] );
+			\WP_CLI::log( '--- Antigravity に登録するコマンド（ターミナル） ---' );
+			\WP_CLI::log( $cfg['antigravity_cli'] );
+			\WP_CLI::log( '--- Claude Code に登録するコマンド ---' );
 			\WP_CLI::log( $cfg['claude_code'] );
-			\WP_CLI::log( '--- Codex にトークンで登録するとき（ふだんは招待コード） ---' );
-			\WP_CLI::log( $cfg['codex'] );
 			\WP_CLI::success( '発行しました' );
-			return;
-		}
-		if ( 'issue' === $action ) {
-			$user_id = (int) ( $assoc['for-user'] ?? 0 );
-			$why     = AccessGate::user_problem( $user_id );
-			if ( '' !== $why ) {
-				\WP_CLI::error( 'このユーザーは MCP を使えません：' . $why );
-			}
-			$basic = isset( $assoc['basic-auth-stdin'] ) ? trim( (string) stream_get_contents( STDIN ) ) : '';
-			try {
-				$r = ConnectionCode::issue( $user_id, (string) ( $assoc['label'] ?? '' ), (string) ( $assoc['entry-url'] ?? '' ), $basic, get_current_user_id() );
-			} catch ( \InvalidArgumentException $e ) {
-				\WP_CLI::error( $e->getMessage() );
-			}
-			AuditLog::write( 'admin', 'ok', '', 'connection code issued via cli for user #' . $user_id, array( 'key_id' => $r['key_id'], 'auth' => 'cli' ) );
-			\WP_CLI::log( 'SHIP_MCP_KEY_ID=' . $r['key_id'] );
-			\WP_CLI::log( '入口：' . $r['url'] . '（AI への登録の名前：ship-content-' . $r['name'] . '）' );
-			\WP_CLI::log( '接続コード（この1回だけ表示。制作担当者に DM で渡す。合鍵と同じなので、共有のチャンネルに貼らない）：' );
-			\WP_CLI::line( $r['code'] );
-			\WP_CLI::success( '発行しました' );
-			return;
-		}
-		if ( 'add' === $action ) {
-			$user_id = (int) ( $assoc['for-user'] ?? 0 );
-			$why     = AccessGate::user_problem( $user_id );
-			if ( '' !== $why ) {
-				\WP_CLI::error( 'このユーザーは MCP を使えません：' . $why );
-			}
-			try {
-				$key_id = DeviceKeys::add( $user_id, (string) ( $assoc['label'] ?? '' ), (string) ( $assoc['public-key'] ?? '' ), get_current_user_id() );
-			} catch ( \InvalidArgumentException $e ) {
-				\WP_CLI::error( $e->getMessage() );
-			}
-			AuditLog::write( 'admin', 'ok', '', 'key added via cli for user #' . $user_id, array( 'key_id' => $key_id, 'auth' => 'cli' ) );
-			\WP_CLI::log( 'SHIP_MCP_KEY_ID=' . $key_id );
-			\WP_CLI::log( 'SHIP_MCP_SERVER_KEY=' . SiteKey::public_b64() );
-			\WP_CLI::success( '登録しました' );
 			return;
 		}
 		if ( 'revoke' === $action ) {
 			$key_id = (string) ( $assoc['key-id'] ?? '' );
 			$ok     = DeviceKeys::revoke( $key_id, get_current_user_id() );
 			AuditLog::write( 'admin', $ok ? 'ok' : 'error', '', 'key revoked via cli', array( 'key_id' => $key_id, 'auth' => 'cli' ) );
-			$ok ? \WP_CLI::success( '止めました：' . $key_id ) : \WP_CLI::error( '止められませんでした（ない鍵か、すでに止めた鍵）' );
+			$ok ? \WP_CLI::success( '止めました：' . $key_id ) : \WP_CLI::error( '止められませんでした（ないトークンか、すでに止めたトークン）' );
 			return;
 		}
 		if ( 'list' !== $action ) {
-			\WP_CLI::error( 'list / invite / token / issue / add / revoke のどれかを指定してください' );
+			\WP_CLI::error( 'list / token / revoke のどれかを指定してください（0.9.36 から、つなぎ方はトークンだけです）' );
 		}
 		$rows = array();
 		foreach ( DeviceKeys::all() as $r ) {
-			$raw    = SignatureCodec::decode_public_key( (string) $r['public_key'] );
 			$rows[] = array(
-				'key_id'      => $r['key_id'],
-				'user_id'     => $r['user_id'],
-				'label'       => $r['label'],
-				'type'        => \ShipContentMcp\Security\OAuth::kind( $r ),
-				'fingerprint' => 'key' !== \ShipContentMcp\Security\OAuth::kind( $r ) ? '-' : ( null === $raw ? '?' : SignatureCodec::fingerprint( $raw ) ),
-				'client'      => (string) ( $r['client'] ?? '' ),
-				'expires_at'  => (string) ( $r['expires_at'] ?? '' ),
-				'grant_days'  => 'invite' === \ShipContentMcp\Security\OAuth::kind( $r ) ? \ShipContentMcp\Security\OAuth::grant_label( \ShipContentMcp\Security\OAuth::grant_days( (int) ( $r['grant_days'] ?? 0 ) ) ) : '-',
-				'created_at'  => $r['created_at'],
-				'last_used'   => $r['last_used_at'] ?? '',
-				'revoked_at'  => $r['revoked_at'] ?? '',
+				'key_id'     => $r['key_id'],
+				'type'       => DeviceKeys::is_token( $r ) ? 'token' : 'old',
+				'user_id'    => $r['user_id'],
+				'label'      => $r['label'],
+				'created_at' => $r['created_at'],
+				'last_used'  => $r['last_used_at'] ?? '',
+				'revoked_at' => $r['revoked_at'] ?? '',
 			);
 		}
-		\WP_CLI\Utils\format_items( in_array( (string) ( $assoc['format'] ?? 'table' ), array( 'table', 'json', 'csv', 'yaml' ), true ) ? (string) ( $assoc['format'] ?? 'table' ) : 'table', $rows, array( 'key_id', 'type', 'user_id', 'label', 'client', 'fingerprint', 'created_at', 'last_used', 'expires_at', 'grant_days', 'revoked_at' ) );
+		\WP_CLI\Utils\format_items( in_array( (string) ( $assoc['format'] ?? 'table' ), array( 'table', 'json', 'csv', 'yaml' ), true ) ? (string) ( $assoc['format'] ?? 'table' ) : 'table', $rows, array( 'key_id', 'type', 'user_id', 'label', 'created_at', 'last_used', 'revoked_at' ) );
 	}
 
 	/** --for-user=<ID|new> のユーザー（new なら MCP 用のユーザーを作る）。使えなければ止める。 */
@@ -501,7 +403,6 @@ final class Command {
 
 		// --- 依存と登録 ---
 		$this->check( 'T01 Abilities API がある', function_exists( 'wp_register_ability' ) );
-		$this->check( 'T02 sodium がある', function_exists( 'sodium_crypto_sign_verify_detached' ) );
 		foreach ( Abilities::TOOLS as $name ) {
 			$ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( $name ) : null;
 			$meta    = $ability ? $ability->get_meta() : array();
@@ -576,52 +477,51 @@ final class Command {
 		// --- 入口の URL の判定 ---
 		$this->route_tests();
 
-		// --- 署名 ---
-		$pair    = sodium_crypto_sign_keypair();
-		$pk      = sodium_crypto_sign_publickey( $pair );
-		$sk      = sodium_crypto_sign_secretkey( $pair );
-		$ts      = (string) time();
-		$msg     = SignatureCodec::canonical_request( 'POST', 'example.invalid', '/wp-json/ship-content/mcp', $ts, 'AAAAAAAAAAAAAAAAAAAAAA', 'k0123456789abcdef', '', '{"jsonrpc":"2.0"}' );
-		$sig_raw = (string) base64_decode( SignatureCodec::sign( $msg, $sk ), true );
-		$this->check( 'T30 正しい署名は通る', SignatureCodec::verify( $sig_raw, $msg, $pk ) );
-		$tampered = SignatureCodec::canonical_request( 'POST', 'example.invalid', '/wp-json/ship-content/mcp', $ts, 'AAAAAAAAAAAAAAAAAAAAAA', 'k0123456789abcdef', '', '{"jsonrpc":"2.1"}' );
-		$this->check( 'T31 本文を変えると通らない', $tampered !== $msg && ! SignatureCodec::verify( $sig_raw, $tampered, $pk ) );
-		$this->check( 'T32 古い時刻は通らない', ! SignatureCodec::fresh( (string) ( time() - 301 ), time() ) && SignatureCodec::fresh( (string) ( time() - 299 ), time() ) );
-		$test_key = 'k' . bin2hex( random_bytes( 8 ) );
-		$nonce    = rtrim( strtr( base64_encode( random_bytes( 18 ) ), '+/', '-_' ), '=' );
-		$first    = NonceStore::claim( $test_key, $nonce );
-		$second   = NonceStore::claim( $test_key, $nonce );
-		NonceStore::delete_for_key( $test_key );
-		$this->check( 'T33 同じ番号は2回通らない', $first && ! $second );
-		$site_pk = (string) base64_decode( SiteKey::public_b64(), true );
-		$secret  = SiteKey::secret_raw();
-		$res_msg = SignatureCodec::canonical_response( $nonce, 200, 'sess', '{}' );
-		$this->check( 'T34 サイトの鍵で応答に署名できる', null !== $secret && '' !== $site_pk && SignatureCodec::verify( (string) base64_decode( SignatureCodec::sign( $res_msg, $secret ), true ), $res_msg, $site_pk ) );
-		$pair35 = sodium_crypto_sign_keypair();
-		$seed35 = substr( sodium_crypto_sign_secretkey( $pair35 ), 0, 32 );
-		$code35 = ConnectionCode::encode( array( 'v' => 1, 'url' => \ShipContentMcp\MCP\Server::endpoint(), 'key_id' => 'k0123456789abcdef', 'seed' => base64_encode( $seed35 ), 'server_key' => $site_pk ? base64_encode( $site_pk ) : '' ) );
-		$back35 = ConnectionCode::decode( "例\n" . $code35 . "\n" );
-		$this->check( 'T35 接続コード：読み戻せて、種から同じ公開鍵ができる', is_array( $back35 ) && sodium_crypto_sign_publickey( sodium_crypto_sign_seed_keypair( (string) base64_decode( (string) $back35['seed'], true ) ) ) === sodium_crypto_sign_publickey( $pair35 ) && '' !== ConnectionCode::normalize_url( \ShipContentMcp\MCP\Server::endpoint(), \ShipContentMcp\MCP\Server::endpoint() ) );
+		// --- つなぎ方はトークンだけ（0.9.36） ---
+		global $wpdb;
+		$old_classes = array();
+		foreach ( array( 'OAuth', 'OAuthServer', 'SignatureAuth', 'SignatureCodec', 'SiteKey', 'NonceStore', 'ConnectionCode' ) as $c ) {
+			if ( class_exists( '\\ShipContentMcp\\Security\\' . $c ) ) {
+				$old_classes[] = $c;
+			}
+		}
+		$routes30   = rest_get_server()->get_routes();
+		$old_routes = array_values( array_filter( array_keys( $routes30 ), static fn( $r ) => str_starts_with( (string) $r, '/' . Consts::NS . '/oauth' ) ) );
+		$old_tables = array();
+		foreach ( array( 'nonces', 'oauth_clients', 'oauth_tokens' ) as $t ) {
+			$name = \ShipContentMcp\Core\Installer::table( $t );
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $name ) ) === $name ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$old_tables[] = $t;
+			}
+		}
+		$this->check(
+			'T30 古いつなぎ方（OAuth・署名・接続コード）の部品・窓口・表・設定がない',
+			array() === $old_classes && array() === $old_routes && array() === $old_tables && false === get_option( 'ship_content_mcp_site_key' ) && ! array_key_exists( 'auth_oauth', $settings ) && ! array_key_exists( 'auth_signature', $settings ) && ! array_key_exists( 'auth_app_password', $settings ) && 6 === (int) get_option( Consts::OPTION_DB_VERSION ),
+			implode( ',', array_merge( $old_classes, $old_routes, $old_tables ) )
+		);
+		$kt         = \ShipContentMcp\Core\Installer::table( 'keys' );
+		$old_active = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$kt} WHERE revoked_at IS NULL AND public_key NOT LIKE %s", $wpdb->esc_like( DeviceKeys::TOKEN_MARK ) . '%' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
+		$this->check( 'T31 トークンでない行（古い鍵・招待コード・許可した接続）は止まっている', 0 === $old_active, (string) $old_active );
+		$saved_auth = $_SERVER['HTTP_AUTHORIZATION'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$saved_tok  = $_SERVER['HTTP_X_SHIP_MCP_TOKEN'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		unset( $_SERVER['HTTP_X_SHIP_MCP_TOKEN'] );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer smcpo_' . str_repeat( 'A', 43 );
+		$old_bearer                    = \ShipContentMcp\Security\TokenAuth::presented();
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer smcp_k0123456789abcdef_' . str_repeat( 'A', 43 );
+		$new_bearer                    = \ShipContentMcp\Security\TokenAuth::presented();
+		if ( null === $saved_auth ) {
+			unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		} else {
+			$_SERVER['HTTP_AUTHORIZATION'] = $saved_auth;
+		}
+		if ( null !== $saved_tok ) {
+			$_SERVER['HTTP_X_SHIP_MCP_TOKEN'] = $saved_tok;
+		}
+		$this->check( 'T32 受け付けるのはトークン（X-Ship-MCP-Token か Bearer smcp_）だけ', '' === $old_bearer && '' !== $new_bearer );
 		$t36 = 'smcp_k0123456789abcdef_' . rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' );
 		$p36 = DeviceKeys::parse_token( $t36 );
 		$this->check( 'T36 トークン：形を読めて、ハッシュが64文字以内で、違う秘密では合わない', null !== $p36 && strlen( DeviceKeys::token_hash( $p36['secret'] ) ) <= 64 && ! hash_equals( DeviceKeys::token_hash( $p36['secret'] ), DeviceKeys::token_hash( $p36['secret'] . 'x' ) ) && 'bad_format' === DeviceKeys::verify_token( 'smcp_bad' ) && 'unknown_key' === DeviceKeys::verify_token( $t36 ) );
 		$this->check( 'T37 写真のアップロード用 URL の入口がある', isset( rest_get_server()->get_routes()['/' . \ShipContentMcp\Core\Consts::NS . '/upload/(?P<ticket>[a-f0-9]{48})'] ) );
-		$routes38 = rest_get_server()->get_routes();
-		$inv38    = \ShipContentMcp\Security\OAuth::new_invite_code();
-		$ver38    = rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' );
-		$ch38     = rtrim( strtr( base64_encode( hash( 'sha256', $ver38, true ) ), '+/', '-_' ), '=' );
-		$as38     = \ShipContentMcp\Security\OAuthServer::authorization_server_metadata();
-		$this->check(
-			'T38 OAuth：入口があり、招待コード・PKCE・戻り先の判定が正しい',
-			isset( $routes38['/' . \ShipContentMcp\Core\Consts::NS . '/oauth/token'], $routes38['/' . \ShipContentMcp\Core\Consts::NS . '/oauth/authorize'], $routes38['/' . \ShipContentMcp\Core\Consts::NS . '/oauth/register'] )
-			&& '' !== \ShipContentMcp\Security\OAuth::normalize_invite( strtolower( $inv38 ) ) && '' === \ShipContentMcp\Security\OAuth::normalize_invite( 'ABCD' )
-			&& strlen( \ShipContentMcp\Security\OAuth::invite_hash( 'X' ) ) <= 64
-			&& \ShipContentMcp\Security\OAuth::pkce_ok( $ver38, $ch38 ) && ! \ShipContentMcp\Security\OAuth::pkce_ok( $ver38 . 'x', $ch38 )
-			&& \ShipContentMcp\Security\OAuth::valid_redirect( 'http://127.0.0.1:53682/callback', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'https://evil.example/cb', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'javascript:alert(1)', false )
-			&& \ShipContentMcp\Security\OAuth::valid_redirect( 'https://antigravity.google/oauth-callback', false ) && ! \ShipContentMcp\Security\OAuth::valid_redirect( 'https://antigravity.google/oauth-callback/x', false )
-			&& \ShipContentMcp\Security\OAuth::redirect_matches( 'http://localhost:4000/cb', array( 'http://localhost:5000/cb' ) ) && ! \ShipContentMcp\Security\OAuth::redirect_matches( 'http://localhost:4000/other', array( 'http://localhost:5000/cb' ) )
-			&& array( 'S256' ) === $as38['code_challenge_methods_supported'] && 'unknown_token' === \ShipContentMcp\Security\OAuth::verify_access( 'smcpo_' . $ver38 )
-		);
 
 		// --- 投稿タイプ・方針・ACF ---
 		$this->check( 'T40 固定ページ・メディアは候補にならない', ! isset( PostTypes::candidates()['page'] ) && ! isset( PostTypes::candidates()['attachment'] ) );
@@ -677,9 +577,6 @@ final class Command {
 			}
 		}
 		$this->check( 'T63 分類の語の名前の比べ方（全角・半角・空白・大文字小文字）', TermService::key( 'ＡＢＣ　市' ) === TermService::key( 'abc市' ) && TermService::key( 'ﾉﾉｲﾁ' ) === TermService::key( 'ノノイチ' ) );
-		global $wpdb;
-		$cols = (array) $wpdb->get_col( 'SHOW COLUMNS FROM ' . \ShipContentMcp\Core\Installer::table( 'keys' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
-		$this->check( 'T64 招待コードごとの接続の期限（表の欄・選択肢・基本設定の値）', in_array( 'grant_days', $cols, true ) && \ShipContentMcp\Security\OAuth::grant_days() === max( 1, min( 365, (int) Settings::get()['oauth_grant_days'] ) ) && isset( \ShipContentMcp\Security\OAuth::grant_choices()[ \ShipContentMcp\Security\OAuth::grant_days() ] ) && 30 === \ShipContentMcp\Security\OAuth::grant_days( 30 ) && 365 === \ShipContentMcp\Security\OAuth::grant_days( 999 ), implode( ',', array_keys( \ShipContentMcp\Security\OAuth::grant_choices() ) ) );
 
 		$np = Policies::parse_notation( "- そろえる表記：ヒビ割れ（「ひび割れ」と書かない）、破風板（「破風」）" );
 		$this->check( 'T65 制作方針の「そろえる表記」の読み取りと数え方', 2 === count( $np ) && array( '「ひび割れ」1か所 → ヒビ割れ', '「破風」1か所 → 破風板' ) === Policies::notation_found( 'ひび割れと破風板と破風', $np ) && array() === Policies::parse_notation( '- そろえる表記：【例：ヒビ割れ（「ひび割れ」）】' ), count( Policies::notation_pairs() ) . ' 組（このサイトの方針）' );
@@ -775,20 +672,26 @@ final class Command {
 		);
 		$this->check( 'T74 段落の書き出しは地名・数字を伏せて比べる（青葉市にある築25年／若葉市にある築30年）', 1 === count( $xso ) && false !== mb_strpos( $xso[0]['message'], '地名' ), wp_json_encode( $xso ) );
 
-		// --- つなぎ方は各アプリの標準（URL を登録 → ブラウザで許可）と、http の Claude Code のトークンのコマンドだけ（0.9.35） ---
-		$routes = rest_get_server()->get_routes();
+		// --- トークンの設定の例（0.9.36：ChatGPT のアプリ・Antigravity・Claude Code・拡張機能） ---
+		$t_tok = 'smcp_k0123456789abcdef_' . str_repeat( 'Q', 43 );
+		$t_cfg = ConnectionInfo::client_configs( 'ship-example', 'http://example.test/wp-json/ship-content/mcp', $t_tok, 'gate:pw' );
+		$t_agy = json_decode( $t_cfg['antigravity'], true );
 		$this->check(
-			'T75 許可の窓口は authorize だけ（AI がコマンドで鍵を受け取る approve・device_code はない。AI に貼る文の部品もない）',
-			isset( $routes[ '/' . Consts::NS . '/oauth/authorize' ] ) && isset( $routes[ '/' . Consts::NS . '/oauth/token' ] ) && ! isset( $routes[ '/' . Consts::NS . '/oauth/approve' ] )
-				&& ! defined( \ShipContentMcp\Security\OAuth::class . '::DEVICE_GRANT' ) && ! method_exists( \ShipContentMcp\Security\OAuth::class, 'pm_prompt' ) && ! method_exists( \ShipContentMcp\Security\OAuth::class, 'helper_script' ),
+			'T75 Antigravity の設定は serverUrl とヘッダー（X-Ship-MCP-Token・Basic）',
+			is_array( $t_agy ) && 'http://example.test/wp-json/ship-content/mcp' === ( $t_agy['mcpServers']['ship-example']['serverUrl'] ?? '' ) && $t_tok === ( $t_agy['mcpServers']['ship-example']['headers']['X-Ship-MCP-Token'] ?? '' ) && 'Basic ' . base64_encode( 'gate:pw' ) === ( $t_agy['mcpServers']['ship-example']['headers']['Authorization'] ?? '' ),
 			''
 		);
-		$t_tok = 'smcp_k0123456789abcdef_' . str_repeat( 'Q', 43 );
-		$t_cfg = ConnectionCode::client_configs( 'ship-example', 'http://example.test/wp-json/ship-content/mcp', $t_tok, 'gate:pw' );
 		$this->check(
-			'T76 トークンの発行は、Claude Code に登録する1行のコマンド（トークン・Basic 認証のヘッダー）。AI に貼る文はない',
-			! isset( $t_cfg['prompt'] ) && str_starts_with( $t_cfg['claude_code'], "claude mcp add --transport http --scope user 'ship-example' 'http://example.test/wp-json/ship-content/mcp'" )
-				&& false !== strpos( $t_cfg['claude_code'], "--header 'X-Ship-MCP-Token: " . $t_tok . "'" ) && false !== strpos( $t_cfg['claude_code'], "--header 'Authorization: Basic " . base64_encode( 'gate:pw' ) . "'" ) && false === strpos( $t_cfg['claude_code'], "\n" ),
+			'T76 Claude Code に登録する1行のコマンド（トークン・Basic 認証のヘッダー）と Codex の設定',
+			str_starts_with( $t_cfg['claude_code'], "claude mcp add --transport http --scope user 'ship-example' 'http://example.test/wp-json/ship-content/mcp'" )
+				&& false !== strpos( $t_cfg['claude_code'], "--header 'X-Ship-MCP-Token: " . $t_tok . "'" ) && false !== strpos( $t_cfg['claude_code'], "--header 'Authorization: Basic " . base64_encode( 'gate:pw' ) . "'" ) && false === strpos( $t_cfg['claude_code'], "\n" )
+				&& str_starts_with( $t_cfg['codex'], '[mcp_servers.ship-example]' ) && false !== strpos( $t_cfg['codex'], '"X-Ship-MCP-Token" = "' . $t_tok . '"' ),
+			''
+		);
+		$t_man = \ShipContentMcp\Admin\DesktopExtension::manifest( 'example', 'サンプル', 'http://example.test/wp-json/ship-content/mcp', '', SHIP_CONTENT_MCP_VERSION );
+		$this->check(
+			'T77 Claude のアプリの拡張機能：トークンは設定の欄から渡し、ファイルに入れない',
+			'${user_config.token}' === ( $t_man['server']['mcp_config']['env']['SHIP_MCP_TOKEN'] ?? '' ) && ! empty( $t_man['user_config']['token']['sensitive'] ) && ! isset( $t_man['server']['mcp_config']['env']['SHIP_MCP_KEY_ID'] ) && \ShipContentMcp\Admin\DesktopExtension::available(),
 			''
 		);
 

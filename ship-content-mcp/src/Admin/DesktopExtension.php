@@ -14,7 +14,7 @@ namespace ShipContentMcp\Admin;
 
 use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Security\AuditLog;
-use ShipContentMcp\Security\ConnectionCode;
+use ShipContentMcp\Security\ConnectionInfo;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -115,12 +115,12 @@ final class DesktopExtension {
 	/** このサイト専用の拡張機能を作るための値（入口の URL から短い名前、サイト名、確かめた入口）。 */
 	public static function for_url( string $url ): array {
 		$endpoint = Server::endpoint();
-		$norm     = ConnectionCode::normalize_url( '' === trim( $url ) ? $endpoint : $url, $endpoint );
+		$norm     = ConnectionInfo::normalize_url( '' === trim( $url ) ? $endpoint : $url, $endpoint );
 		if ( '' === $norm ) {
 			$norm = $endpoint;
 		}
 		return array(
-			'name' => ConnectionCode::default_name( $norm ),
+			'name' => ConnectionInfo::default_name( $norm ),
 			'site' => mb_substr( wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ), 0, 100 ),
 			'url'  => $norm,
 		);
@@ -149,7 +149,7 @@ final class DesktopExtension {
 		$url   = isset( $_POST['url'] ) ? esc_url_raw( wp_unslash( $_POST['url'] ), array( 'http', 'https' ) ) : '';
 		$basic = isset( $_POST['basic_auth'] ) ? trim( (string) wp_unslash( $_POST['basic_auth'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- パスワードは文字を変えない（形は下で確かめる）
 		// phpcs:enable
-		if ( ! ConnectionCode::valid_basic_auth( $basic ) ) {
+		if ( ! ConnectionInfo::valid_basic_auth( $basic ) ) {
 			wp_die( esc_html__( 'Basic 認証は「ID:パスワード」の形で入れてください。' ) );
 		}
 		$v   = self::for_url( $url );
@@ -163,7 +163,7 @@ final class DesktopExtension {
 		AuditLog::write( 'admin', 'ok', '', 'desktop extension downloaded (ship-content-' . $v['name'] . ')' );
 		nocache_headers();
 		header( 'Content-Type: application/zip' );
-		header( 'Content-Disposition: attachment; filename="ship-content-' . $v['name'] . '.mcpb"' );
+		header( 'Content-Disposition: attachment; filename="ship-' . $v['name'] . '.mcpb"' ); // 画面のボタン・使い方と同じ名前（ship-名前.mcpb）
 		header( 'Content-Length: ' . (string) filesize( $tmp ) );
 		readfile( $tmp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
 		@unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink
