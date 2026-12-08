@@ -57,11 +57,12 @@ REST を止めるコード（セキュリティの Snippet など）があるサ
 | `ship-content-get-acf-schema` | 入力欄（ACF）の構造（field key・型・選択肢・レイアウト・入れ子・条件表示）と `schema_fingerprint` |
 | `ship-content-search-posts` | 記事を探す（公開済み・下書き） |
 | `ship-content-get-post` | 記事を読む（ACF の値は保存されたままの形と、画面に出る形 `view`。`if_match` 付き） |
+| `ship-content-get-reference-articles` | 参考の記事を読む（管理者が「参考の記事」タブに入れた、ほかのサイトの良い記事を入力欄の形に整えたもの。工事の内容 `work` に近いものを最大3本。書き方の参考で、事実の資料ではない） |
 | `ship-content-read-source` | 元の記事のページを読む（本文の文と写真の一覧。`stage_photos=true` で写真をまとめて作業場所に置く） |
 | `ship-content-validate-draft` | 保存の前に確かめる（書かない。誤り・消える内容・差分） |
 | `ship-content-create-draft` | 下書きを作る（状態は必ず下書き。読んだ制作方針の版 `policy_version` が要る） |
 | `ship-content-update-draft` | 下書きを直す（指定した部分だけ。消す変更は `allow_removals` が要る） |
-| `ship-content-review-draft` | 下書きを頭から通して読む（読むだけ）。画面の順の文、日本語の気になる所、写真がない・確かめていない写真・元の記事の写真の使い残し・見本より大きく短い欄、制作方針の確かめの節 |
+| `ship-content-review-draft` | 下書きを頭から通して読む（読むだけ）。画面の順の文、日本語の気になる所、写真がない・確かめていない写真・元の記事の写真の使い残し・見本より大きく短い欄、参考の記事と同じ言い回し・参考の記事にしかない商品名や言葉、制作方針の確かめの節 |
 | `ship-content-add-term` | 分類の語を足す（記事に合う語がないときだけ。同じ語は作らず返し、似た語があれば候補を返す。基本設定で止められる） |
 | `ship-content-stage-photo` | 写真の URL か登録済みの写真を、サイトの作業場所に置く（外からは開けない・24時間で消える） |
 | `ship-content-view-photo` | 作業場所の写真を画像で返す（全体・区画・拡大。直す前と見比べられる） |

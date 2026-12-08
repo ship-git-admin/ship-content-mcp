@@ -45,7 +45,8 @@ final class SourceReader {
 			throw new DomainError( 'SRC-001', 'not html: ' . $got['content_type'], false, 'その URL はページ（HTML）ではありません。写真そのものの URL なら stage-photo に渡してください' );
 		}
 		$page = self::parse( $got['body'], $url );
-		set_transient( self::CACHE_PREFIX . md5( $url ), array( 'url' => $url, 'images' => $page['images'] ), self::CACHE_TTL );
+		// 文も控える（review-draft が、参考の記事にしかない言葉を元の記事と比べる。0.9.38）。
+		set_transient( self::CACHE_PREFIX . md5( $url ), array( 'url' => $url, 'images' => $page['images'], 'text' => mb_substr( (string) $page['text'], 0, self::MAX_TEXT ) ), self::CACHE_TTL );
 		return $page;
 	}
 
@@ -57,6 +58,12 @@ final class SourceReader {
 	public static function cached_images( string $url ): ?array {
 		$c = get_transient( self::CACHE_PREFIX . md5( trim( $url ) ) );
 		return is_array( $c ) && isset( $c['images'] ) && is_array( $c['images'] ) ? $c['images'] : null;
+	}
+
+	/** 前に読んだページの文（なければ null。0.9.37 までに読んだページは文を控えていない）。 */
+	public static function cached_text( string $url ): ?string {
+		$c = get_transient( self::CACHE_PREFIX . md5( trim( $url ) ) );
+		return is_array( $c ) && isset( $c['text'] ) && is_string( $c['text'] ) ? $c['text'] : null;
 	}
 
 	/**

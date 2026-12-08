@@ -62,7 +62,7 @@ final class DraftReview {
 	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'exaggeration', 'caution_word' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'exaggeration', 'caution_word' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -1015,6 +1015,99 @@ final class DraftReview {
 	}
 
 	/**
+	 * 参考の記事と比べる（0.9.38）。参考の記事は書き方の参考なので、同じ言い回し（COPY_MIN 字以上）を copy_reference で知らせる。
+	 *
+	 * @param list<array{where:string,text:string}>                              $reading 下書き
+	 * @param list<array{name:string,reading:list<array{where:string,text:string}>}> $refs    参考の記事（References::reading の形）
+	 * @param string                                                             $allowed 制作方針の文（ここにある言い回しは知らせない）
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function reference_findings( array $reading, array $refs, string $allowed = '' ): array {
+		if ( array() === $refs ) {
+			return array();
+		}
+		$policy = self::policy_grams( $allowed );
+		// 施工中の工程ごとの文は短いことが多いので、ほかの記事との比べ（LONG_FIELD 字以上）より短い欄も見る。
+		$mine = array();
+		foreach ( $reading as $r ) {
+			$where = (string) $r['where'];
+			if ( mb_strlen( (string) $r['text'] ) < self::COPY_MIN * 2 || self::is_summary_field( $where ) || preg_match( '/お客様(?:から)?の声|題名|タイトル/u', $where ) ) {
+				continue;
+			}
+			$mine[] = array(
+				'where' => $where,
+				'role'  => (string) preg_replace( '/（\d+番目）/u', '', $where ),
+				'text'  => (string) $r['text'],
+				'n'     => self::cross_norm( (string) $r['text'] ),
+			);
+		}
+		$others = array();
+		$theirs = array();
+		foreach ( $refs as $k => $r ) {
+			$others[ $k ] = array(
+				'id'        => 0,
+				'title'     => (string) $r['name'],
+				'exemplar'  => false,
+				'reference' => true,
+			);
+			$fields       = array();
+			foreach ( (array) $r['reading'] as $x ) {
+				$fields[] = array(
+					'where' => (string) $x['where'],
+					'role'  => (string) $x['where'],
+					'text'  => (string) $x['text'],
+					'n'     => self::cross_norm( (string) $x['text'] ),
+				);
+			}
+			$theirs[ $k ] = $fields;
+		}
+		return array_slice( self::copy_runs( $mine, $others, $theirs, $policy ), 0, self::CROSS_KIND_MAX );
+	}
+
+	/**
+	 * 参考の記事にしかない事実の言葉（0.9.38）。参考の記事の商品名・カタカナの言葉（References::terms）が下書きにあり、
+	 * 元の資料（read-source で読んだ元の記事の文）にない。元の資料が分からないとき（メモ・写真から作った）は商品名だけを見る。
+	 * 制作方針の文にある言葉は知らせない。言葉ごとに1件、CROSS_KIND_MAX 件まで。
+	 *
+	 * @param list<array{where:string,text:string}>  $reading 下書き
+	 * @param array<string,array{0:string,1:bool}>   $terms   言葉 => [ 参考の記事の名前, 商品名か ]
+	 * @param string|null                            $source  元の資料の文（分からなければ null）
+	 * @param string                                 $allowed 制作方針の文
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function reference_fact_findings( array $reading, array $terms, ?string $source, string $allowed = '' ): array {
+		$out  = array();
+		$src  = null === $source ? null : (string) preg_replace( '/\s+/u', '', $source );
+		$pol  = (string) preg_replace( '/\s+/u', '', $allowed );
+		$seen = array();
+		foreach ( $reading as $r ) {
+			$text = (string) preg_replace( '/\s+/u', '', (string) $r['text'] );
+			foreach ( $terms as $term => $info ) {
+				$term = (string) $term;
+				if ( isset( $seen[ $term ] ) || false === mb_strpos( $text, $term ) || ( '' !== $pol && false !== mb_strpos( $pol, $term ) ) ) {
+					continue;
+				}
+				if ( null === $src ? ! $info[1] : false !== mb_strpos( $src, $term ) ) {
+					continue;
+				}
+				$seen[ $term ] = true;
+				$out[]         = array(
+					'where'   => (string) $r['where'],
+					'kind'    => 'reference_fact',
+					'message' => null === $src
+						? '「' . $term . '」は参考の記事「' . $info[0] . '」の商品名です。参考の記事は書き方の参考で、事実の資料ではありません。この家の資料（メモ・写真の文字）にあるときだけ使い、あれば報告にどこにあったかを書いてください。'
+						: '「' . $term . '」は参考の記事「' . $info[0] . '」にあり、元の記事にはない言葉です。参考の記事は書き方の参考で、事実の資料ではありません。資料（元の記事・写真の文字・制作担当者の指示）にない工程・材料・商品名なら消し、あるならどこにあったかを報告に書いてください。',
+					'excerpt' => '「' . self::cut( self::sentence_with( (string) $r['text'], $term ), 60 ) . '」',
+				);
+				if ( count( $out ) >= self::CROSS_KIND_MAX ) {
+					return $out;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * 比べる欄（長い欄。検索結果の説明文とお客様の声は除く＝説明文は要約、声はお客様の言葉）。where・役割（番号を外した欄の名前）・比べる形の文。
 	 *
 	 * @param list<array{where:string,text:string}> $reading
@@ -1157,6 +1250,17 @@ final class DraftReview {
 				if ( array() !== $rest ) {
 					$names[] = 'ほかの記事 ' . count( $rest ) . ' 本（ID ' . implode( '・', array_map( static fn( $h ) => (int) $others[ $h[1] ]['id'], $rest ) ) . '）';
 				}
+				$refs = array_values( array_filter( $list, static fn( $h ) => ! empty( $others[ $h[1] ]['reference'] ) ) );
+				if ( array() !== $refs ) {
+					// 参考の記事（0.9.38）：比べる相手は参考の記事だけで呼ぶ（reference_findings）。
+					$out[] = array(
+						'where'   => $f['where'],
+						'kind'    => 'copy_reference',
+						'message' => '参考の記事「' . $others[ $refs[0][1] ]['title'] . '」の『' . $refs[0][2] . '』と同じ言い回しです。参考の記事からは、欄ごとに何をどの順番で、どこまで深く書くかだけを見て、文はこの家の資料の事実で書いてください（言い回し・書き出し・結びは写さない）。',
+						'excerpt' => '「' . self::cut( self::cross_span( $f['text'], $run ), 50 ) . '」',
+					);
+					continue;
+				}
 				$out[] = array(
 					'where'   => $f['where'],
 					'kind'    => array() !== $ex ? 'copy_exemplar' : 'same_as_other',
@@ -1249,6 +1353,16 @@ final class DraftReview {
 		}
 		$re = implode( '[\\s　、，,・「」『』（）()【】：:；;"“”\'’。！？]*', $parts );
 		return preg_match( '/' . $re . '/u', $text, $m ) ? $m[0] : $run;
+	}
+
+	/** その言葉を含む文（なければ言葉そのもの）。 */
+	private static function sentence_with( string $text, string $word ): string {
+		foreach ( self::sentences( $text ) as $sn ) {
+			if ( false !== mb_strpos( (string) $sn, $word ) ) {
+				return (string) $sn;
+			}
+		}
+		return $word;
 	}
 
 	// ---- 部品 ---------------------------------------------------------------------

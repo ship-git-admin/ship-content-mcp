@@ -1,6 +1,6 @@
 <?php
 /**
- * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|token|revoke]|prelaunch [--yes]|cleanup-tests [--yes]
+ * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|token|revoke]|references [show|import|clear]|prelaunch [--yes]|cleanup-tests [--yes]
  *
  * selftest は読み取りが中心。書くのは、使い捨て番号の表への試験の行だけ（最後に消す）。ユーザー・投稿・鍵は作らない。
  *
@@ -22,6 +22,7 @@ use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Policies;
+use ShipContentMcp\Policy\References;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\AuditLog;
 use ShipContentMcp\Security\ConnectionInfo;
@@ -35,6 +36,75 @@ final class Command {
 
 	/** @var list<array{0:string,1:bool,2:string}> */
 	private array $results = array();
+
+	/**
+	 * 参考の記事（0.9.38）を見る・入れる・消す。
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<action>]
+	 * : show（読み分けた結果）/ import（ファイルの文で置き換える）/ clear（空にする）
+	 * ---
+	 * default: show
+	 * ---
+	 *
+	 * [<file>]
+	 * : import のとき：参考の記事の文のファイル（UTF-8。形は管理画面「参考の記事」のタブ）
+	 *
+	 * [--post-type=<name>]
+	 * : 投稿タイプ（既定 works）
+	 *
+	 * @param list<string>          $args
+	 * @param array<string,string>  $assoc
+	 */
+	public function references( array $args, array $assoc ): void {
+		$action    = $args[0] ?? 'show';
+		$post_type = sanitize_key( (string) ( $assoc['post-type'] ?? 'works' ) );
+		if ( ! in_array( $post_type, PostTypes::allowed(), true ) ) {
+			\WP_CLI::error( '使えない投稿タイプです：' . $post_type );
+		}
+		if ( 'import' === $action || 'clear' === $action ) {
+			$text = '';
+			if ( 'import' === $action ) {
+				$file = (string) ( $args[1] ?? '' );
+				if ( '' === $file || ! is_readable( $file ) ) {
+					\WP_CLI::error( 'ファイルを読めません：' . $file );
+				}
+				$text   = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+				$parsed = References::parse( $text );
+				foreach ( $parsed['errors'] as $err ) {
+					\WP_CLI::warning( $err );
+				}
+				if ( array() === $parsed['items'] ) {
+					\WP_CLI::error( '参考の記事が1本も読めませんでした（「=== 」の行と「■ 欄の名前」の行を確かめてください）' );
+				}
+				if ( mb_strlen( $text ) > References::MAX_LENGTH ) {
+					\WP_CLI::error( '長すぎます（' . mb_strlen( $text ) . '字。' . References::MAX_LENGTH . '字まで）' );
+				}
+			}
+			$changed = References::save( array( $post_type => $text ), get_current_user_id() );
+			if ( $changed ) {
+				AuditLog::write( 'admin', 'ok', '', 'references ' . $action . ' via cli' );
+			}
+			\WP_CLI::success( $changed ? '保存しました' : '変更はありませんでした' );
+		}
+		$items = References::for_type( $post_type );
+		$rows  = array();
+		foreach ( $items as $it ) {
+			$rows[] = array(
+				'n'      => $it['n'],
+				'name'   => $it['name'],
+				'work'   => implode( '、', $it['work'] ),
+				'fields' => count( $it['fields'] ),
+				'chars'  => $it['chars'],
+			);
+		}
+		if ( array() === $rows ) {
+			\WP_CLI::log( '参考の記事はありません（' . $post_type . '）' );
+			return;
+		}
+		\WP_CLI\Utils\format_items( 'table', $rows, array( 'n', 'name', 'work', 'fields', 'chars' ) );
+	}
 
 	/**
 	 * 診断を表示する（書き込みなし）。
@@ -734,6 +804,21 @@ final class Command {
 			}
 		}
 		$this->check( 'T79 WebP の写真を作業場所に置ける（Imagick が WebP を読めないサーバーは GD で読む）', $t_ok, $t_note );
+
+		// --- 参考の記事（0.9.38） ---
+		$t_rt  = "説明の行\n=== 参考の記事\n名前: 外壁塗装（見本町）\n工事: 外壁塗装, 付帯部塗装\n良い所:\n- 施工中を工程ごとに書いている\n\n■ 使用商材・建材\n■外壁塗装\n見本塗料｜ミホンシリコンルーフ\n\n■ 施工中：下塗り\n写真の説明：外壁 下塗り\n下塗りは、上に重ねる塗料をよく密着させるための工程です。ひび割れの多い面には、厚みの出る下塗り材を選び、ローラーを細かく往復させて塗りました。\n=== 参考の記事\n名前: 浴室の交換\n工事: 設備交換\n■ 施工中：解体\n古い浴槽を外しました。\n=== 欄なし\n名前: 空";
+		$t_rp  = References::parse( $t_rt );
+		$t_sel = References::select( $t_rp['items'], '外壁 屋根', 3 );
+		$t_rf  = DraftReview::reference_findings(
+			array( array( 'where' => '施工中 › テキスト', 'text' => '下塗りは、上に重ねる塗料をよく密着させるための工程です。今回は北面のコケを落としてから、二階の窓まわりを先に塗りました。近所の方へも声をかけ、足場の音にも気を配りました。' ) ),
+			array( array( 'name' => $t_rp['items'][0]['name'], 'reading' => References::reading( $t_rp['items'][0] ) ) )
+		);
+		$t_ff  = DraftReview::reference_fact_findings( array( array( 'where' => 'ご提案内容', 'text' => '外壁にはミホンシリコンルーフを使いました。' ) ), References::terms( $t_rp['items'] ), null );
+		$this->check(
+			'T80 参考の記事の読み分け・工事の内容での選び方・同じ言い回しと参考の記事にしかない商品名の知らせ',
+			2 === count( $t_rp['items'] ) && 1 === count( $t_rp['errors'] ) && 1 === count( $t_sel ) && 1 === $t_sel[0]['n'] && array() === References::select( $t_rp['items'], 'トイレ', 3 ) && 1 === count( $t_rf ) && 'copy_reference' === $t_rf[0]['kind'] && 1 === count( $t_ff ) && 'reference_fact' === $t_ff[0]['kind'] && in_array( Abilities::GET_REFERENCES, Abilities::TOOLS, true ),
+			'このサイトの参考の記事：' . implode( '・', array_map( static fn( $pt ) => $pt . ' ' . References::summary( $pt )['count'] . ' 本', PostTypes::allowed() ) )
+		);
 
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );

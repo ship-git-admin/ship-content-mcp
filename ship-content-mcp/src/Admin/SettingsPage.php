@@ -2,7 +2,7 @@
 /**
  * 管理画面「設定 → Ship Content MCP」（管理者だけ）。
  *
- * タブ：基本設定 / 制作方針 / 接続 / 診断 / 記録 / 使い方（管理者向け） / 使い方（制作担当者向け）
+ * タブ：基本設定 / 制作方針 / 参考の記事（0.9.38） / 接続 / 診断 / 記録 / 使い方（管理者向け） / 使い方（制作担当者向け）
  * - 保存はすべて admin-post.php（nonce と manage_options を確かめる）。
  * - トークンは発行した直後の画面にだけ出す（サイトにはハッシュだけ）。Basic 認証のパスワードは保存しない。
  * - ACF の項目ごとの設定画面は作らない（制作方針は自由記述）。
@@ -20,6 +20,7 @@ use ShipContentMcp\Core\Plugin;
 use ShipContentMcp\Core\Settings;
 use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Policy\Policies;
+use ShipContentMcp\Policy\References;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\AuditLog;
 use ShipContentMcp\Security\ConnectionInfo;
@@ -34,6 +35,7 @@ final class SettingsPage {
 	private const TABS = array(
 		'settings'    => '基本設定',
 		'policy'      => '制作方針',
+		'references'  => '参考の記事',
 		'keys'        => '接続',
 		'diagnostics' => '診断',
 		'log'         => '記録',
@@ -43,7 +45,7 @@ final class SettingsPage {
 
 	public static function hooks(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ) );
-		foreach ( array( 'save_settings', 'save_policies', 'revoke_key', 'prelaunch' ) as $action ) {
+		foreach ( array( 'save_settings', 'save_policies', 'save_references', 'revoke_key', 'prelaunch' ) as $action ) {
 			add_action( 'admin_post_ship_content_mcp_' . $action, array( self::class, 'handle_' . $action ) );
 		}
 		add_action( 'admin_notices', array( self::class, 'dependency_notice' ) );
@@ -83,6 +85,7 @@ final class SettingsPage {
 		echo '</nav>';
 		match ( $tab ) {
 			'policy'      => self::tab_policy(),
+			'references'  => self::tab_references(),
 			'keys'        => self::tab_keys(),
 			'diagnostics' => self::tab_diagnostics(),
 			'log'         => self::tab_log(),
@@ -163,6 +166,49 @@ final class SettingsPage {
 		foreach ( $types as $name ) {
 			$out = Policies::for_output( $name );
 			echo '<details style="margin-top:12px"><summary>AI が読む内容の確認（' . esc_html( $name ) . '）</summary><pre style="white-space:pre-wrap;background:#fff;border:1px solid #c3c4c7;padding:8px;max-height:320px;overflow:auto">' . esc_html( (string) wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) ) . '</pre></details>';
+		}
+	}
+
+	/**
+	 * 参考の記事（0.9.38）：ほかの会社の良い記事を、このサイトの入力欄の形に整えて入れる。AI は get-reference-articles で、工事の内容に近いものを読む。
+	 */
+	private static function tab_references(): void {
+		$r     = References::get();
+		$types = PostTypes::allowed();
+		echo '<div style="max-width:960px;background:#fff;border:1px solid #c3c4c7;border-left:4px solid #2271b1;padding:10px 16px;margin:16px 0">';
+		echo '<p style="margin:.4em 0">ほかのサイトの良い記事を、このサイトの入力欄の形に整えて入れておくと、AI が書く前に、工事の内容に近いものを最大' . (int) References::MAX_RETURN . '本読みます（get-reference-articles）。<strong>書き方（欄ごとに何をどの順番で、どこまで深く書くか）の参考で、事実の資料ではありません。</strong>AI には「言い回しを写さない・参考の記事にしかない工程・材料・商品名を使わない」と伝え、下書きの見直し（review-draft）でも、同じ言い回しと参考の記事にしかない言葉を知らせます。</p>';
+		echo '<p style="margin:.4em 0">入れる前に、会社名・人の名前・電話番号・宣伝の文と、大げさな言葉（新築のように・徹底・完全に など）を外してください。制作方針と同じく、デモサイトに入れておけば、コピーしたサイトに引き継がれます。</p>';
+		echo '</div>';
+		echo '<details style="max-width:960px;margin:0 0 12px"><summary>文の形</summary><pre style="white-space:pre-wrap;background:#fff;border:1px solid #c3c4c7;padding:8px">' . esc_html( "=== 参考の記事\n名前: 外壁・屋根塗装（戸建て）\n工事: 外壁塗装, 屋根塗装, 付帯部塗装\n良い所:\n- 施工中を工程ごとに、なぜ要るか → 何をしたか → 気をつけたこと の順で書いている\n\n■ コンセプト説明文\n（欄の文）\n\n■ 施工中：高圧洗浄\n写真の説明：外壁 高圧洗浄／屋根 高圧洗浄\n（その工程の文）\n\n=== 参考の記事\n名前: …" ) . '</pre><p>記事は「=== 」で始まる行で区切ります。欄は「■」と空白で始まる行（欄の名前は、このサイトの入力欄の名前に合わせる）。使用商材の「■外壁塗装」のように「■」のすぐ後に空白のない行は、欄の文として読みます。「工事」の語で、AI が頼んだ工事の内容と照らして選びます。</p></details>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( 'ship_content_mcp_save_references' );
+		echo '<input type="hidden" name="action" value="ship_content_mcp_save_references">';
+		foreach ( $types as $name ) {
+			$obj    = get_post_type_object( $name );
+			$text   = $r['types'][ $name ]['text'] ?? '';
+			$parsed = References::parse( $text );
+			echo '<h2>' . esc_html( $obj ? $obj->label : $name ) . ' <code>' . esc_html( $name ) . '</code></h2>';
+			echo '<textarea name="ref_text[' . esc_attr( $name ) . ']" rows="16" class="large-text code" maxlength="' . (int) References::MAX_LENGTH . '">' . esc_textarea( $text ) . '</textarea>';
+			if ( array() !== $parsed['items'] ) {
+				echo '<table class="widefat striped" style="max-width:960px;margin-top:6px"><thead><tr><th>番号</th><th>名前</th><th>工事</th><th>欄の数</th><th>字数</th></tr></thead><tbody>';
+				foreach ( $parsed['items'] as $it ) {
+					echo '<tr><td>' . (int) $it['n'] . '</td><td>' . esc_html( $it['name'] ) . '</td><td>' . esc_html( implode( '、', $it['work'] ) ) . '</td><td>' . count( $it['fields'] ) . '</td><td>' . (int) $it['chars'] . '</td></tr>';
+				}
+				echo '</tbody></table>';
+			}
+			foreach ( $parsed['errors'] as $err ) {
+				echo '<p class="description" style="color:#b32d2e">' . esc_html( $err ) . '</p>';
+			}
+		}
+		echo '<p class="description">それぞれ ' . esc_html( number_format( References::MAX_LENGTH ) ) . '字まで。</p>';
+		submit_button( '参考の記事を保存' );
+		echo '</form>';
+		if ( array() !== $r['history'] ) {
+			echo '<details><summary>変更の履歴（変更前の文、新しい順に' . (int) References::HISTORY . '件まで）</summary><table class="widefat striped"><thead><tr><th>対象</th><th>その文を保存した日時</th><th>変更前の文</th></tr></thead><tbody>';
+			foreach ( $r['history'] as $h ) {
+				echo '<tr><td>' . esc_html( (string) $h['scope'] ) . '</td><td>' . esc_html( ! empty( $h['modified'] ) ? wp_date( 'Y-m-d H:i', (int) $h['modified'] ) : '（初期）' ) . '</td><td><div style="white-space:pre-wrap;max-height:8em;overflow:auto">' . esc_html( (string) $h['text'] ) . '</div></td></tr>';
+			}
+			echo '</tbody></table></details>';
 		}
 	}
 
@@ -481,6 +527,24 @@ final class SettingsPage {
 		self::back( 'policy', $changed ? 'policies_saved' : 'unchanged' );
 	}
 
+	public static function handle_save_references(): void {
+		self::guard( 'ship_content_mcp_save_references' );
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() で確認済み
+		$raw = isset( $_POST['ref_text'] ) && is_array( $_POST['ref_text'] ) ? wp_unslash( $_POST['ref_text'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- References::save で無害化
+		// phpcs:enable
+		$types = array();
+		foreach ( PostTypes::allowed() as $name ) {
+			if ( isset( $raw[ $name ] ) ) {
+				$types[ $name ] = (string) $raw[ $name ];
+			}
+		}
+		$changed = References::save( $types, get_current_user_id() );
+		if ( $changed ) {
+			AuditLog::write( 'admin', 'ok', '', 'references saved' );
+		}
+		self::back( 'references', $changed ? 'refs_saved' : 'unchanged' );
+	}
+
 	public static function handle_prelaunch(): void {
 		self::guard( 'ship_content_mcp_prelaunch' );
 		$count = DeviceKeys::revoke_all( get_current_user_id() );
@@ -607,6 +671,7 @@ final class SettingsPage {
 		$map  = array(
 			'saved'          => array( 'success', '保存しました。' ),
 			'policies_saved' => array( 'success', '制作方針を保存しました（版が上がりました）。' ),
+			'refs_saved'     => array( 'success', '参考の記事を保存しました。' ),
 			'unchanged'      => array( 'info', '変更はありませんでした。' ),
 			'key_added'      => array( 'success', '端末の鍵を登録しました。' ),
 			'key_revoked'    => array( 'success', '止めました。' ),

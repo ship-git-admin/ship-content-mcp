@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.37
+Stable tag: 0.9.38
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,9 +14,12 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 WordPress 公式の MCP Adapter（別プラグイン）の上で動く、自作の MCP サーバーです。
 WordPress 側では AI を呼びません。公開・予約・削除・ACF の定義の変更はできません。
 
-読み取り（投稿タイプ・制作方針・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
+読み取り（投稿タイプ・制作方針・参考の記事・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.38 =
+* 参考の記事：管理画面の「参考の記事」タブに、ほかのサイトの良い記事をこのサイトの入力欄の形に整えて入れておくと、AI が書く前に get-reference-articles で工事の内容に近いものを最大3本読む（書き方の参考で、事実の資料ではない）。review-draft で、参考の記事と同じ言い回し（copy_reference）と、参考の記事にしかない商品名・言葉（reference_fact）を知らせる。WP-CLI `references show|import|clear`。
 
 = 0.9.37 =
 * 制作方針を「何を、どこまで」だけにしやすくした：写真の手順・報告の項目はプラグインの手順で返す（list-post-types の meta.report）。review-draft の checklist に、サイト共通の方針の「事実の書き方」「日本語」の節も入れる。
