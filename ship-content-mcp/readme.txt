@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.38
+Stable tag: 0.9.39
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,11 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・参考の記事・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.39 =
+* 写真を隠す：初期の隠し方を、囲んだ四角の中だけを境目のはっきりした細かいモザイクにする style=mosaic に（四角の外は変えない）。区画と拡大の画像に10%ごとの細い線を引く。隠す範囲が写真の2%より広いと知らせる。
+* view-photo の area=masks（area=check にも入る）：隠した所ごとに、隠す前（赤い枠）と隠した後を並べて拡大して返す。隠した所があれば、これを見てから登録する。edit-photo に remove_mask（番号で1つだけ外す）。
+* review-draft：写真1枚だけの見出しが多い（many_single_photo）・3カラムに写真2枚以下（columns_over_photos）・写真のない段階に見出しや文（section_no_photo）・見本にあって空の欄（empty_field）を知らせる。
 
 = 0.9.38 =
 * 参考の記事：管理画面の「参考の記事」タブに、ほかのサイトの良い記事をこのサイトの入力欄の形に整えて入れておくと、AI が書く前に get-reference-articles で工事の内容に近いものを最大3本読む（書き方の参考で、事実の資料ではない）。review-draft で、参考の記事と同じ言い回し（copy_reference）と、参考の記事にしかない商品名・言葉（reference_fact）を知らせる。WP-CLI `references show|import|clear`。

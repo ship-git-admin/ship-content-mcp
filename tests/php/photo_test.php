@@ -38,6 +38,25 @@ $touch = G::touching( array( 'x' => 600, 'y' => 700, 'w' => 200, 'h' => 200 ), $
 t( '範囲がかかる区画', array( 'A1', 'B1', 'A2', 'B2' ) === $touch, json_encode( $touch ) );
 t( '長辺に合わせる', array( 2048, 1536 ) === G::fit_long( 1024, 768, 2048 ) && array( 1536, 2048 ) === G::fit_long( 768, 1024, 2048 ) );
 
+// ---- 0.9.39：隠した所の場所（切り出し・回転の後）・区画を点で探す ----
+$base = array( 'w' => 1000, 'h' => 600 );
+$m    = array( 'op' => 'mask', 'x' => 100, 'y' => 50, 'w' => 40, 'h' => 20, 'style' => 'mosaic' );
+$rs   = G::mask_rects( $base, array( $m, array( 'op' => 'develop' ), $m + array() ) );
+t( '隠した所：番号は mask の順', 2 === count( $rs ) && 1 === $rs[0]['n'] && 2 === $rs[1]['n'] && 'mosaic' === $rs[0]['style'] );
+$rs = G::mask_rects( $base, array( $m, array( 'op' => 'crop', 'x' => 90, 'y' => 40, 'w' => 500, 'h' => 300 ) ) );
+t( '隠した所：切り出しの後は、切り出しの左上から', 10 === $rs[0]['x'] && 10 === $rs[0]['y'] && 40 === $rs[0]['w'], json_encode( $rs ) );
+t( '隠した所：切り出しの外に出たら除く', array() === G::mask_rects( $base, array( $m, array( 'op' => 'crop', 'x' => 500, 'y' => 0, 'w' => 400, 'h' => 300 ) ) ) );
+$r90 = G::mask_rects( $base, array( $m, array( 'op' => 'rotate', 'deg' => 90 ) ) )[0];
+t( '隠した所：右に90度（1000×600 → 600×1000）', 600 - 50 - 20 === $r90['x'] && 100 === $r90['y'] && 20 === $r90['w'] && 40 === $r90['h'], json_encode( $r90 ) );
+$r180 = G::mask_rects( $base, array( $m, array( 'op' => 'rotate', 'deg' => 180 ) ) )[0];
+t( '隠した所：180度', 1000 - 100 - 40 === $r180['x'] && 600 - 50 - 20 === $r180['y'], json_encode( $r180 ) );
+$r270 = G::mask_rects( $base, array( $m, array( 'op' => 'rotate', 'deg' => 270 ) ) )[0];
+t( '隠した所：左に90度', 50 === $r270['x'] && 1000 - 100 - 40 === $r270['y'] && 20 === $r270['w'], json_encode( $r270 ) );
+$r2 = G::mask_rects( $base, array( $m, array( 'op' => 'rotate', 'deg' => 90 ), array( 'op' => 'rotate', 'deg' => 270 ) ) )[0];
+t( '隠した所：90度と270度で元に戻る', 100 === $r2['x'] && 50 === $r2['y'] && 40 === $r2['w'] && 20 === $r2['h'], json_encode( $r2 ) );
+$g2 = G::grid( 2048, 1536 );
+t( '点を含む区画', 'B2' === G::tile_at( $g2, 1000, 1000 )['name'] && null === G::tile_at( $g2, 3000, 10 ) );
+
 // ---- 仕上げの曲線 ----
 $p = T::params( array() );
 t( '初期は after', 'after' === $p['preset'] && abs( $p['contrast'] - 0.20 ) < 1e-9 );

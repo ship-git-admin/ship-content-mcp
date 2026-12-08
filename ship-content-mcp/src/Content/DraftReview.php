@@ -62,7 +62,7 @@ final class DraftReview {
 	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'exaggeration', 'caution_word' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field', 'exaggeration', 'caution_word' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -1363,6 +1363,197 @@ final class DraftReview {
 			}
 		}
 		return $word;
+	}
+
+	// ---- 写真の並べ方と空の欄（0.9.39） ----------------------------------------------------
+
+	/**
+	 * 写真の並べ方の確かめ（0.9.39）。view を入れ子のままたどり、ブロックの一覧（「ブロック」を持つ行の list）ごとに見る。
+	 * - many_single_photo：写真のまとまりが SINGLE_BLOCKS 以上あり、その SINGLE_SHARE 以上が写真1枚（工程を細かく分けすぎ）。
+	 * - columns_over_photos：並べ方が3カラム以上なのに、写真が2枚以下。
+	 * - section_no_photo：文はあるのに写真が1枚もない一覧（同じ親のほかの一覧の2つ以上には写真がある）。
+	 *
+	 * 2026-12-08、AI が工程ごと（下塗り・中塗り・上塗り、軒天・雨樋…）に見出しと写真1枚を並べ、写真2枚を3カラムに置き、
+	 * 写真のない施工中を見出しと文だけで作った。
+	 *
+	 * @param array<string,mixed> $view get-post の data.view
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function layout_findings( array $view ): array {
+		$out = array();
+		self::walk_layout( $view, array(), $out );
+		return $out;
+	}
+
+	/**
+	 * 見本の記事にあって、この下書きで空の欄（0.9.39）。お客様の声は、資料にない言葉を作ることになるので見ない。
+	 *
+	 * @param array<string,int> $mine 欄ごとの文字数（この下書き）
+	 * @param array<string,int> $base 欄ごとの文字数（見本）
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function empty_field_findings( array $mine, array $base ): array {
+		$out = array();
+		foreach ( $base as $sec => $n ) {
+			if ( $n < self::EMPTY_MIN || ( $mine[ $sec ] ?? 0 ) > 0 || self::is_voice_field( (string) $sec ) || self::is_summary_field( (string) $sec ) ) {
+				continue;
+			}
+			$out[] = array(
+				'where'   => (string) $sec,
+				'kind'    => 'empty_field',
+				'message' => 'この欄が空です（見本の記事では ' . $n . ' 字）。資料（元の記事・写真・メモ）から分かる事実で、この欄の役割に合う文を書いてください。資料から分からない希望・数字・言葉は作りません。どうしても書けないときは、理由を報告に書きます。',
+				'excerpt' => '',
+			);
+		}
+		return $out;
+	}
+
+	/** 写真のまとまりが多いと見る数。 */
+	public const SINGLE_BLOCKS = 5;
+
+	/** そのうち写真1枚のまとまりの割合。 */
+	public const SINGLE_SHARE = 0.6;
+
+	/** 見本で、この字数以上ある欄が空なら知らせる。 */
+	public const EMPTY_MIN = 20;
+
+	/**
+	 * @param mixed                                                                $v
+	 * @param list<string>                                                         $path
+	 * @param list<array{where:string,kind:string,message:string,excerpt:string}> $out
+	 */
+	private static function walk_layout( $v, array $path, array &$out ): void {
+		if ( ! is_array( $v ) ) {
+			return;
+		}
+		if ( array_is_list( $v ) ) {
+			if ( self::is_block_list( $v ) ) {
+				self::check_block_list( $v, $path, $out );
+			}
+			foreach ( $v as $item ) {
+				self::walk_layout( $item, $path, $out );
+			}
+			return;
+		}
+		// 同じ親の下のブロックの一覧どうしを比べる（写真のない一覧）。
+		$lists = array();
+		foreach ( $v as $k => $item ) {
+			if ( is_array( $item ) && array_is_list( $item ) && self::is_block_list( $item ) ) {
+				$lists[ (string) $k ] = array(
+					'images' => self::count_images( $item ),
+					'texts'  => self::has_text( $item ),
+				);
+			}
+		}
+		$with = count( array_filter( $lists, static fn( $l ) => $l['images'] > 0 ) );
+		if ( $with >= 2 ) {
+			foreach ( $lists as $k => $l ) {
+				if ( 0 === $l['images'] && $l['texts'] ) {
+					$out[] = array(
+						'where'   => implode( ' › ', array_merge( $path, array( $k ) ) ),
+						'kind'    => 'section_no_photo',
+						'message' => '写真が1枚もないのに、見出しや文があります（同じ並びのほかのまとまりには写真があります）。資料にこの段階の写真がないなら、このまとまりは作らず、そこに書いた工程の話は制作方針に従ってほかの欄に書いてください。',
+						'excerpt' => '',
+					);
+				}
+			}
+		}
+		foreach ( $v as $k => $item ) {
+			if ( 'ブロック' === (string) $k ) {
+				continue;
+			}
+			self::walk_layout( $item, array_merge( $path, array( (string) $k ) ), $out );
+		}
+	}
+
+	/**
+	 * @param list<mixed>                                                          $list
+	 * @param list<string>                                                         $path
+	 * @param list<array{where:string,kind:string,message:string,excerpt:string}> $out
+	 */
+	private static function check_block_list( array $list, array $path, array &$out ): void {
+		$where  = implode( ' › ', $path );
+		$blocks = 0;
+		$single = 0;
+		$n      = count( $list );
+		foreach ( $list as $i => $b ) {
+			$imgs = self::count_images( $b );
+			if ( 0 === $imgs ) {
+				continue;
+			}
+			++$blocks;
+			$single += 1 === $imgs ? 1 : 0;
+			$cols    = self::columns_of( (array) $b );
+			if ( $cols >= 3 && $imgs <= 2 ) {
+				$out[] = array(
+					'where'   => $where . ( $n > 1 && array() !== $path ? '（' . ( $i + 1 ) . '番目）' : '' ),
+					'kind'    => 'columns_over_photos',
+					'message' => 'このまとまりは ' . $cols . 'カラムの並べ方ですが、写真は ' . $imgs . ' 枚です。写真が2枚以下なら、縦長の写真でも2カラム以下の並べ方にしてください（3カラムは写真が3枚以上のときだけ）。',
+					'excerpt' => '',
+				);
+			}
+		}
+		if ( $blocks >= self::SINGLE_BLOCKS && $single >= self::SINGLE_SHARE * $blocks ) {
+			$out[] = array(
+				'where'   => $where,
+				'kind'    => 'many_single_photo',
+				'message' => '写真1枚だけのまとまりが多いです（写真のまとまり ' . $blocks . ' のうち ' . $single . ' が1枚）。工程を細かく分けすぎていないかを見てください。同じ面に重ねる作業、同じ作業を別の部位にするもの、小さな部位の同じ作業は、1つの見出しと1つの写真のまとまりにまとめます（部位や回数は写真の説明で分けます）。',
+				'excerpt' => '',
+			);
+		}
+	}
+
+	/** ブロックの一覧か（行が「ブロック」を持つ list）。 */
+	private static function is_block_list( array $list ): bool {
+		if ( array() === $list ) {
+			return false;
+		}
+		foreach ( $list as $item ) {
+			if ( ! is_array( $item ) || array_is_list( $item ) || ! isset( $item['ブロック'] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** 中にある写真の数（view の「#123（横…×縦…）」）。 */
+	private static function count_images( $v ): int {
+		$n = 0;
+		if ( is_array( $v ) ) {
+			array_walk_recursive(
+				$v,
+				static function ( $s ) use ( &$n ) {
+					if ( is_string( $s ) ) {
+						$n += (int) preg_match_all( '/#\d+（横\d+×縦\d+）/u', $s );
+					}
+				}
+			);
+		}
+		return $n;
+	}
+
+	/** 人が読む文があるか。 */
+	private static function has_text( array $list ): bool {
+		$found = false;
+		array_walk_recursive(
+			$list,
+			static function ( $s, $k ) use ( &$found ) {
+				if ( ! $found && is_string( $s ) && 'ブロック' !== (string) $k && ! self::is_setting_value( $s ) && preg_match( '/[\p{Hiragana}\p{Katakana}\p{Han}]/u', $s ) ) {
+					$found = true;
+				}
+			}
+		);
+		return $found;
+	}
+
+	/** ブロックの並べ方の列の数（選択肢の「…PC3カラム（type-c）」から。分からなければ 0）。 */
+	private static function columns_of( array $block ): int {
+		foreach ( $block as $k => $s ) {
+			if ( 'ブロック' !== (string) $k && is_string( $s ) && preg_match( '/(\d)\s*カラム/u', $s, $m ) ) {
+				return (int) $m[1];
+			}
+		}
+		return 0;
 	}
 
 	// ---- 部品 ---------------------------------------------------------------------

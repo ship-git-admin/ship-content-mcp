@@ -19,6 +19,7 @@ use ShipContentMcp\Content\TermService;
 use ShipContentMcp\Core\Consts;
 use ShipContentMcp\Core\Settings;
 use ShipContentMcp\MCP\Abilities;
+use ShipContentMcp\Media\PhotoGeometry;
 use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Policies;
@@ -818,6 +819,46 @@ final class Command {
 			'T80 参考の記事の読み分け・工事の内容での選び方・同じ言い回しと参考の記事にしかない商品名の知らせ',
 			2 === count( $t_rp['items'] ) && 1 === count( $t_rp['errors'] ) && 1 === count( $t_sel ) && 1 === $t_sel[0]['n'] && array() === References::select( $t_rp['items'], 'トイレ', 3 ) && 1 === count( $t_rf ) && 'copy_reference' === $t_rf[0]['kind'] && 1 === count( $t_ff ) && 'reference_fact' === $t_ff[0]['kind'] && in_array( Abilities::GET_REFERENCES, Abilities::TOOLS, true ),
 			'このサイトの参考の記事：' . implode( '・', array_map( static fn( $pt ) => $pt . ' ' . References::summary( $pt )['count'] . ' 本', PostTypes::allowed() ) )
+		);
+
+		// --- モザイク・隠した所の場所・写真の並べ方（0.9.39） ---
+		$t_mz_ok   = true;
+		$t_mz_note = 'Imagick なし（試さない）';
+		if ( class_exists( '\\Imagick' ) ) {
+			try {
+				$t_src = new \Imagick();
+				$t_src->newPseudoImage( 400, 300, 'plasma:fractal' );
+				$t_src->setImageColorspace( \Imagick::COLORSPACE_SRGB );
+				$t_mz = clone $t_src;
+				$t_am = new \ReflectionMethod( PhotoStage::class, 'apply_mask' );
+				$t_am->setAccessible( true );
+				$t_am->invoke( null, $t_mz, array( 'x' => 100, 'y' => 100, 'w' => 80, 'h' => 40, 'style' => 'mosaic', 'color' => '' ) );
+				$t_out_same = true;
+				foreach ( array( array( 0, 0, 400, 99 ), array( 0, 141, 400, 159 ), array( 0, 100, 99, 40 ), array( 181, 100, 219, 40 ) ) as [ $x, $y, $w, $h ] ) {
+					$t_a = $t_src->exportImagePixels( $x, $y, $w, $h, 'RGB', \Imagick::PIXEL_CHAR );
+					$t_b = $t_mz->exportImagePixels( $x, $y, $w, $h, 'RGB', \Imagick::PIXEL_CHAR );
+					$t_out_same = $t_out_same && $t_a === $t_b;
+				}
+				$t_in = $t_mz->exportImagePixels( 100, 100, 80, 40, 'RGB', \Imagick::PIXEL_CHAR );
+				$t_cl = array();
+				for ( $i = 0, $n = count( $t_in ); $i + 2 < $n; $i += 3 ) {
+					$t_cl[ $t_in[ $i ] . ',' . $t_in[ $i + 1 ] . ',' . $t_in[ $i + 2 ] ] = true;
+				}
+				$t_mz_ok   = $t_out_same && count( $t_cl ) <= 32 && 10 === PhotoStage::mosaic_block( 80, 40 ) && 6 === PhotoStage::mosaic_block( 30, 12 );
+				$t_mz_note = '四角の外は同じ：' . ( $t_out_same ? 'はい' : 'いいえ' ) . '・中の色の数 ' . count( $t_cl ) . '（32 以下）';
+				$t_src->clear();
+				$t_mz->clear();
+			} catch ( \Throwable $e ) {
+				$t_mz_ok   = false;
+				$t_mz_note = mb_substr( $e->getMessage(), 0, 80 );
+			}
+		}
+		$t_rot = PhotoGeometry::mask_rects( array( 'w' => 1000, 'h' => 600 ), array( array( 'op' => 'mask', 'x' => 100, 'y' => 50, 'w' => 40, 'h' => 20 ), array( 'op' => 'rotate', 'deg' => 90 ) ) );
+		$t_lay = DraftReview::layout_findings( array( 'a' => array( array( 'ブロック' => 'u', 'レイアウト' => 'PC3カラム（type-c）', 'ユニット' => array( array( '画像' => '#1（横10×縦10）' ) ) ) ) ) );
+		$this->check(
+			'T81 モザイクは囲んだ四角の中だけ・回転の後の隠した所の場所・3カラムに写真1枚の知らせ（0.9.39）',
+			$t_mz_ok && 1 === count( $t_rot ) && 530 === $t_rot[0]['x'] && 100 === $t_rot[0]['y'] && 1 === count( $t_lay ) && 'columns_over_photos' === $t_lay[0]['kind'] && in_array( 'mosaic', PhotoStage::MASK_STYLES, true ),
+			$t_mz_note
 		);
 
 		// --- IP ---

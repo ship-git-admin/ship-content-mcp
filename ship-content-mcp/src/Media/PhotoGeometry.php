@@ -135,6 +135,91 @@ final class PhotoGeometry {
 	}
 
 	/**
+	 * 隠した所（mask）の四角を、今の写真の座標で返す（0.9.39）。mask の後に切り出し・回転があれば、それに合わせて動かす
+	 * （切り出しの外に出た所は除く）。n は mask の番号（直したことの順に 1 から）。
+	 *
+	 * @param array{w:int,h:int}         $base 元の写真の大きさ
+	 * @param list<array<string,mixed>> $ops  直したこと（op：mask・crop・rotate）
+	 * @return list<array{n:int,x:int,y:int,w:int,h:int,style:string}>
+	 */
+	public static function mask_rects( array $base, array $ops ): array {
+		$gw  = (int) $base['w'];
+		$gh  = (int) $base['h'];
+		$out = array();
+		$n   = 0;
+		foreach ( $ops as $o ) {
+			$op = (string) ( $o['op'] ?? '' );
+			if ( 'mask' === $op ) {
+				++$n;
+				$out[] = array(
+					'n'     => $n,
+					'x'     => (int) $o['x'],
+					'y'     => (int) $o['y'],
+					'w'     => (int) $o['w'],
+					'h'     => (int) $o['h'],
+					'style' => (string) ( $o['style'] ?? 'blur' ),
+				);
+			} elseif ( 'crop' === $op ) {
+				$cx   = (int) $o['x'];
+				$cy   = (int) $o['y'];
+				$cw   = (int) $o['w'];
+				$ch   = (int) $o['h'];
+				$kept = array();
+				foreach ( $out as $r ) {
+					$x0 = max( 0, $r['x'] - $cx );
+					$y0 = max( 0, $r['y'] - $cy );
+					$x1 = min( $cw, $r['x'] + $r['w'] - $cx );
+					$y1 = min( $ch, $r['y'] + $r['h'] - $cy );
+					if ( $x1 - $x0 >= 2 && $y1 - $y0 >= 2 ) {
+						$kept[] = array_merge(
+							$r,
+							array(
+								'x' => $x0,
+								'y' => $y0,
+								'w' => $x1 - $x0,
+								'h' => $y1 - $y0,
+							)
+						);
+					}
+				}
+				$out = $kept;
+				$gw  = $cw;
+				$gh  = $ch;
+			} elseif ( 'rotate' === $op ) {
+				$deg = (int) ( $o['deg'] ?? 0 );
+				foreach ( $out as $i => $r ) {
+					if ( 90 === $deg ) {
+						$out[ $i ] = array_merge( $r, array( 'x' => $gh - $r['y'] - $r['h'], 'y' => $r['x'], 'w' => $r['h'], 'h' => $r['w'] ) );
+					} elseif ( 180 === $deg ) {
+						$out[ $i ] = array_merge( $r, array( 'x' => $gw - $r['x'] - $r['w'], 'y' => $gh - $r['y'] - $r['h'] ) );
+					} elseif ( 270 === $deg ) {
+						$out[ $i ] = array_merge( $r, array( 'x' => $r['y'], 'y' => $gw - $r['x'] - $r['w'], 'w' => $r['h'], 'h' => $r['w'] ) );
+					}
+				}
+				if ( 90 === $deg || 270 === $deg ) {
+					[ $gw, $gh ] = array( $gh, $gw );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 点を含む区画（なければ null）。
+	 *
+	 * @param array{tiles:list<array{name:string,x:int,y:int,w:int,h:int}>} $grid
+	 * @return array{name:string,x:int,y:int,w:int,h:int}|null
+	 */
+	public static function tile_at( array $grid, float $x, float $y ): ?array {
+		foreach ( $grid['tiles'] as $t ) {
+			if ( $x >= $t['x'] && $x < $t['x'] + $t['w'] && $y >= $t['y'] && $y < $t['y'] + $t['h'] ) {
+				return $t;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * 長辺を $long にしたときの大きさ（縦横比を保つ）。
 	 *
 	 * @return array{0:int,1:int}

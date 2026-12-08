@@ -232,5 +232,27 @@ $many = array( array( 'where' => '施工中 › テキスト', 'text' => str_rep
 t( '気をつける言葉：1つの言葉は ' . R::CAUTION_PER_WORD . ' 件まで', R::CAUTION_PER_WORD === count( R::caution_findings( $many, array( '整える' ) ) ) );
 t( '種類の一覧に exaggeration・caution_word', in_array( 'exaggeration', R::KINDS, true ) && in_array( 'caution_word', R::KINDS, true ) && 0 === R::counts( array() )['caution_word'] );
 
+// ---- 0.9.39：写真の並べ方・見本にあって空の欄（架空の view） ----
+$unit = static fn( int $n, string $layout = 'ラージ/PC2カラム（type-b）' ) => array( 'ブロック' => '中のユニット（Unit）', 'レイアウト' => $layout, 'ユニット' => array_map( static fn( $i ) => array( '画像' => '#' . ( 900 + $i ) . '（横800×縦600）', '説明' => '写真' . $i ), range( 1, $n ) ) );
+$head = static fn( string $s ) => array( 'ブロック' => '中の見出し（Sub）', '表示形式' => 'サブタイトル（02）', 'サブタイトル' => $s );
+$txt  = static fn( string $s ) => array( 'ブロック' => '中の見出し（Sub）', '表示形式' => 'テキスト（03）', 'テキスト' => $s );
+$lv   = static fn( array $mae, array $chu, array $go ) => array( 'フォーマット' => array( array( 'ブロック' => '前中後（Detail）', '前中後' => array( '前セクション' => $mae, '中セクション' => $chu, '後セクション' => $go ) ) ) );
+$kinds = static fn( array $f ) => array_map( static fn( $x ) => $x['kind'], $f );
+$many  = array();
+foreach ( array( '洗浄', '下塗り', '中塗り', '上塗り', '軒天' ) as $w ) { $many[] = $head( $w ); $many[] = $unit( 1 ); $many[] = $txt( $w . 'をしました。' ); }
+$f = R::layout_findings( $lv( array( $unit( 3 ) ), $many, array( $unit( 2 ) ) ) );
+t( '並べ方：写真1枚のまとまりが5つ → many_single_photo', array( 'many_single_photo' ) === $kinds( $f ) && str_contains( $f[0]['where'], '中セクション' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+$fine = array( $head( '洗浄' ), $unit( 2 ), $head( '補修' ), $unit( 1 ), $head( '外壁塗装' ), $unit( 3 ), $head( '屋根' ), $unit( 1 ), $head( '付帯部' ), $unit( 2 ) );
+t( '並べ方：見本のように1枚が5つのうち2つなら出ない', array() === R::layout_findings( $lv( array( $unit( 3 ) ), $fine, array( $unit( 1, 'フル/PC1カラム（type-a）' ) ) ) ) );
+$f = R::layout_findings( $lv( array( $unit( 2, 'ミドル/PC3カラム（type-c）' ) ), array( $head( 'a' ), $unit( 3, 'ミドル/PC3カラム（type-c）' ) ), array( $unit( 1 ) ) ) );
+t( '並べ方：3カラムに写真2枚 → columns_over_photos（3枚なら出ない）', array( 'columns_over_photos' ) === $kinds( $f ) && str_contains( $f[0]['where'], '前セクション' ) && str_contains( $f[0]['message'], '2 枚' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+t( '並べ方：2カラムに写真1枚は出ない', array() === R::layout_findings( $lv( array( $unit( 1 ) ), array( $unit( 1 ) ), array( $unit( 1 ) ) ) ) );
+$f = R::layout_findings( $lv( array( $unit( 2 ) ), array( $head( '撤去' ), $txt( '壁を撤去しました。' ) ), array( $unit( 2 ) ) ) );
+t( '並べ方：写真のない中セクションに文 → section_no_photo', array( 'section_no_photo' ) === $kinds( $f ) && str_ends_with( $f[0]['where'], '中セクション' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+t( '並べ方：写真のある並びが1つだけなら出ない（概要の表など）', array() === R::layout_findings( array( '概要' => array( array( 'ブロック' => '地域（Area）', '地域' => '見本町' ) ), 'フォーマット' => array( array( 'ブロック' => 'x', 'u' => array( $unit( 2 ) ) ) ) ) ) );
+$f = R::empty_field_findings( array( 'コンセプト' => 30 ), array( 'コンセプト' => 30, 'お客様からのご要望' => 60, 'お客様からの声' => 80, 'ディスクリプション' => 90, '短い欄' => 5 ) );
+t( '空の欄：見本にあって空 → empty_field（声・説明文・短い欄は見ない）', array( 'empty_field' ) === $kinds( $f ) && 'お客様からのご要望' === $f[0]['where'] && str_contains( $f[0]['message'], '60 字' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+t( '種類の一覧に 0.9.39 の4つ', array() === array_diff( array( 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field' ), R::KINDS ) );
+
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

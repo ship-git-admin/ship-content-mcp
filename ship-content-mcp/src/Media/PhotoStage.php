@@ -34,6 +34,15 @@ final class PhotoStage {
 	public const MAX_OPS      = 80;
 	public const MASK_MAX     = 0.25;
 
+	/** 隠す範囲がこれより広い（写真の面積の割合）と知らせる（0.9.39。塗る fill は除く）。 */
+	public const MASK_WIDE = 0.02;
+
+	/** 隠し方。mosaic：境目のはっきりした細かいモザイク（初期。0.9.39）・blur：ぼかし・fill：周りの色で塗る。 */
+	public const MASK_STYLES = array( 'mosaic', 'blur', 'fill' );
+
+	/** 隠した所の確かめの画像の、前と後それぞれの長辺。 */
+	public const MASK_VIEW = 520;
+
 	/** 登録した写真に、どう作ったかを残す post meta。 */
 	public const META_PHOTO = '_ship_content_mcp_photo';
 
@@ -280,6 +289,7 @@ final class PhotoStage {
 			'ops'          => array(),
 			'develop'      => null,
 			'viewed_all'   => 0,
+			'masks_viewed' => 0,
 			'tiles_viewed' => array(),
 			'work_version' => 0,
 			'registered'   => 0,
@@ -314,9 +324,25 @@ final class PhotoStage {
 				$h  = $im->getImageHeight();
 				$g  = PhotoGeometry::grid( $w, $h );
 				$more = array();
-				if ( 'CHECK' === $area ) {
+				if ( 'MASKS' === $area ) {
+					// 隠した所ごとに、隠す前（赤い枠）と隠した後を並べて拡大する（0.9.39）。
+					$imgs = self::render_masks( $dir, $state, $im, $g );
+					if ( array() === $imgs ) {
+						throw new DomainError( 'PHOTO-004', 'no masks', false, 'この写真には隠した所がありません（area=masks は、edit-photo の mask の後に使います）' );
+					}
+					$out                   = array_shift( $imgs );
+					$more                  = $imgs;
+					$state['masks_viewed'] = (int) $state['version'];
+				} elseif ( 'CHECK' === $area ) {
 					// 全体と、全部の区画（1区画ずつ別の画像。並べて1枚にはしない）を、1回で返す（0.9.36）。
+					// 隠した所があれば、全体のすぐ後に、隠す前と後の拡大も返す（0.9.39）。
 					$out = self::render_all( $im, $g, $original ? 'ORIGINAL (before edits)' : 'ALL  v' . $state['version'] );
+					if ( ! $original ) {
+						$more = self::render_masks( $dir, $state, $im, $g );
+						if ( array() !== $more ) {
+							$state['masks_viewed'] = (int) $state['version'];
+						}
+					}
 					foreach ( $g['tiles'] as $t ) {
 						$more[] = self::render_tile( $im, $t, ( $original ? 'ORIGINAL ' : '' ) . $t['name'] . '  v' . $state['version'] );
 						if ( ! $original ) {
@@ -340,7 +366,7 @@ final class PhotoStage {
 				} else {
 					$t = PhotoGeometry::tile( $g, $area );
 					if ( null === $t ) {
-						throw new DomainError( 'PHOTO-004', 'bad tile ' . $area, false, 'area は check・all・region・区画の名前（' . implode( '・', array_column( $g['tiles'], 'name' ) ) . '）のどれかです' );
+						throw new DomainError( 'PHOTO-004', 'bad tile ' . $area, false, 'area は check・all・masks・region・区画の名前（' . implode( '・', array_column( $g['tiles'], 'name' ) ) . '）のどれかです' );
 					}
 					$out = self::render_tile( $im, $t, ( $original ? 'ORIGINAL ' : '' ) . $t['name'] . '  v' . $state['version'] );
 					if ( ! $original ) {
@@ -391,8 +417,12 @@ final class PhotoStage {
 							if ( $r['w'] * $r['h'] > self::MASK_MAX * $geom['w'] * $geom['h'] ) {
 								throw new DomainError( 'PHOTO-004', 'mask too large #' . $n, false, ( $n + 1 ) . '番目：隠す範囲が広すぎます（写真の ' . (int) ( self::MASK_MAX * 100 ) . '% まで）。隠す物（表札・ナンバー・文字の所）だけを、少し余白を付けて囲んでください' );
 							}
-							$style = 'fill' === ( $op['style'] ?? '' ) ? 'fill' : 'blur';
+							$style = in_array( $op['style'] ?? '', self::MASK_STYLES, true ) ? (string) $op['style'] : 'mosaic';
 							$color = is_string( $op['color'] ?? null ) && preg_match( '/^#[0-9a-fA-F]{6}$/', $op['color'] ) ? strtolower( $op['color'] ) : '';
+							$share = $r['w'] * $r['h'] / max( 1, $geom['w'] * $geom['h'] );
+							if ( 'fill' !== $style && $share > self::MASK_WIDE ) {
+								$warnings[] = ( $n + 1 ) . '番目：隠す範囲が写真の ' . round( 100 * $share, 1 ) . '% あります。隠すのは読める文字と顔の所だけです（表札・ナンバー・看板の文字の所を、少しの余白で囲む。車・看板・人の全体は囲まない）。文字の所だけなら、このままでかまいません。';
+							}
 							$state['ops'][] = array(
 								'op'    => 'mask',
 								'style' => $style,
@@ -403,6 +433,23 @@ final class PhotoStage {
 								unset( $state['tiles_viewed'][ $t ] );
 							}
 							$done[] = 'mask ' . $style . ' ' . implode( '・', $touched );
+							break;
+						case 'remove_mask':
+							$k     = (int) ( $op['index'] ?? 0 );
+							$rects = self::mask_rects( $state );
+							$pos   = self::mask_op_position( $state, $k );
+							if ( null === $pos ) {
+								throw new DomainError( 'PHOTO-004', 'bad mask index #' . $n, false, ( $n + 1 ) . '番目：index は、隠した所の番号（1〜' . count( $rects ) . '。view-photo の area=masks と、返事の mask_list の n）です' );
+							}
+							foreach ( $rects as $mr ) {
+								if ( $k === $mr['n'] ) {
+									foreach ( PhotoGeometry::touching( $mr, $grid ) as $t ) {
+										unset( $state['tiles_viewed'][ $t ] );
+									}
+								}
+							}
+							array_splice( $state['ops'], $pos, 1 );
+							$done[] = 'remove_mask ' . $k;
 							break;
 						case 'crop':
 							$r = PhotoGeometry::area_px( (array) ( $op['area'] ?? array() ), (int) $geom['w'], (int) $geom['h'], $grid );
@@ -465,7 +512,7 @@ final class PhotoStage {
 							$done[]                = 'reset';
 							break;
 						default:
-							throw new DomainError( 'PHOTO-004', 'unknown op ' . $type, false, ( $n + 1 ) . '番目：type は mask・develop・develop_off・crop・rotate・undo・reset のどれかです' );
+							throw new DomainError( 'PHOTO-004', 'unknown op ' . $type, false, ( $n + 1 ) . '番目：type は mask・remove_mask・develop・develop_off・crop・rotate・undo・reset のどれかです' );
 					}
 				}
 				if ( count( $state['ops'] ) > self::MAX_OPS ) {
@@ -527,6 +574,9 @@ final class PhotoStage {
 				if ( (int) $state['viewed_all'] !== (int) $state['version'] ) {
 					$need[] = 'all';
 				}
+				if ( array() !== self::mask_rects( $state ) && (int) ( $state['masks_viewed'] ?? 0 ) !== (int) $state['version'] ) {
+					$need[] = 'masks';
+				}
 				if ( 'exterior' === $kind ) {
 					foreach ( $grid['tiles'] as $t ) {
 						if ( empty( $state['tiles_viewed'][ $t['name'] ] ) ) {
@@ -539,7 +589,7 @@ final class PhotoStage {
 						'PHOTO-003',
 						'not checked: ' . implode( ',', $need ),
 						false,
-						'まだ見ていない所があるので登録しません。view-photo を area=check で呼んで（直した後の全体と全部の区画）、もう一度呼んでください。見ていない所：' . implode( '・', $need ),
+						'まだ見ていない所があるので登録しません。view-photo を area=check で呼んで（直した後の全体・隠した所の前と後・全部の区画）、もう一度呼んでください。見ていない所：' . implode( '・', $need ),
 						array(
 							array(
 								'need_view' => $need,
@@ -630,13 +680,15 @@ final class PhotoStage {
 		return $im;
 	}
 
-	/** base から、直したことと仕上げを当てて作り直す。 */
-	private static function render( string $dir, array $state ): \Imagick {
+	/** base から、直したことと仕上げを当てて作り直す（skip_masks：隠す前の姿。隠した所の確かめに使う）。 */
+	private static function render( string $dir, array $state, bool $skip_masks = false ): \Imagick {
 		$im = self::read( $dir . '/base.jpg' );
 		foreach ( $state['ops'] as $o ) {
 			switch ( $o['op'] ) {
 				case 'mask':
-					self::apply_mask( $im, $o );
+					if ( ! $skip_masks ) {
+						self::apply_mask( $im, $o );
+					}
 					break;
 				case 'crop':
 					$im->cropImage( (int) $o['w'], (int) $o['h'], (int) $o['x'], (int) $o['y'] );
@@ -655,8 +707,10 @@ final class PhotoStage {
 	}
 
 	/**
-	 * 隠す：blur＝その所をにじませる（細かく縮めてから広げ、ぼかす。文字が読めない粗さ）、fill＝周りの色（か color）で塗る。
-	 * 縁はなだらかにして周りになじませる。
+	 * 隠す：mosaic＝囲んだ四角の中だけを、境目のはっきりした細かいモザイクにする（0.9.39 の初期。四角の外は変えない）、
+	 * blur＝その所をにじませる（細かく縮めてから広げ、ぼかす。縁はなだらかで、四角より少し広くかかる）、fill＝周りの色（か color）で塗る。
+	 *
+	 * 2026-12-08、blur は四角より広くにじみ、AI が車や人を丸ごと囲んだこともあって、写真に大きなぼかしの四角が残った。
 	 *
 	 * @param array<string,mixed> $o x, y, w, h, style, color
 	 */
@@ -667,6 +721,15 @@ final class PhotoStage {
 		$y  = (int) $o['y'];
 		$w  = (int) $o['w'];
 		$h  = (int) $o['h'];
+		if ( 'mosaic' === ( $o['style'] ?? 'blur' ) ) {
+			$block = self::mosaic_block( $w, $h );
+			$patch = $im->getImageRegion( $w, $h, $x, $y );
+			$patch->resizeImage( max( 1, (int) ceil( $w / $block ) ), max( 1, (int) ceil( $h / $block ) ), \Imagick::FILTER_BOX, 1 );
+			$patch->sampleImage( $w, $h );
+			$im->compositeImage( $patch, \Imagick::COMPOSITE_OVER, $x, $y );
+			$patch->clear();
+			return;
+		}
 		$f  = (int) max( 2, min( 16, round( min( $w, $h ) * 0.1 ) ) );
 		$ex = array(
 			'x' => max( 0, $x - 2 * $f ),
@@ -698,6 +761,11 @@ final class PhotoStage {
 		$im->compositeImage( $patch, \Imagick::COMPOSITE_OVER, $ex['x'], $ex['y'] );
 		$patch->clear();
 		$mask->clear();
+	}
+
+	/** モザイクの1マスの大きさ（画素）。短い辺を4マス前後に分ける（文字・顔が読めない粗さ）。 */
+	public static function mosaic_block( int $w, int $h ): int {
+		return (int) max( 6, (int) ceil( min( $w, $h ) / 4 ) );
 	}
 
 	/** 四角のすぐ外の帯の平均の色（#rrggbb）。 */
@@ -859,7 +927,7 @@ final class PhotoStage {
 	 */
 	private static function render_tile( \Imagick $im, array $t, string $title ): string {
 		$v   = $im->getImageRegion( $t['w'], $t['h'], $t['x'], $t['y'] );
-		$out = self::ruled( $v, 0.0, 100.0, 0.0, 100.0, $title . '   (x,y % inside this tile)' );
+		$out = self::ruled( $v, 0.0, 100.0, 0.0, 100.0, $title . '   (x,y % inside this tile. lines every 10%)' );
 		$v->clear();
 		return self::jpeg_blob( $out, 85 );
 	}
@@ -878,6 +946,85 @@ final class PhotoStage {
 		$out = self::ruled( $v, 100 * $r['x'] / $w, 100 * ( $r['x'] + $r['w'] ) / $w, 100 * $r['y'] / $h, 100 * ( $r['y'] + $r['h'] ) / $h, $title . '   (x,y % of whole photo)' );
 		$v->clear();
 		return self::jpeg_blob( $out, 85 );
+	}
+
+	/**
+	 * 隠した所ごとに、隠す前（赤い枠）と隠した後を、まわりを少し含めて拡大し、左右に並べた画像（0.9.39）。
+	 *
+	 * 2026-12-08、AI が隠す場所を読み違え（ナンバーの横を隠す・大きく囲む）、隠した後の全体の確かめでも見逃した。
+	 *
+	 * @param array{cols:int,rows:int,tiles:list<array{name:string,x:int,y:int,w:int,h:int}>} $g
+	 * @return list<string>
+	 */
+	private static function render_masks( string $dir, array $state, \Imagick $after, array $g ): array {
+		$rects = self::mask_rects( $state );
+		if ( array() === $rects ) {
+			return array();
+		}
+		$before = self::render( $dir, $state, true );
+		$w      = $after->getImageWidth();
+		$h      = $after->getImageHeight();
+		$total  = count( $rects );
+		$out    = array();
+		foreach ( $rects as $r ) {
+			$pad = (int) max( 40, min( 400, round( 0.75 * max( $r['w'], $r['h'] ) ) ) );
+			$x0  = max( 0, $r['x'] - $pad );
+			$y0  = max( 0, $r['y'] - $pad );
+			$cw  = min( $w, $r['x'] + $r['w'] + $pad ) - $x0;
+			$ch  = min( $h, $r['y'] + $r['h'] + $pad ) - $y0;
+			$sc  = min( 4.0, self::MASK_VIEW / max( 1, $cw, $ch ) );
+			$tw  = max( 1, (int) round( $cw * $sc ) );
+			$th  = max( 1, (int) round( $ch * $sc ) );
+			$b   = $before->getImageRegion( $cw, $ch, $x0, $y0 );
+			$a   = $after->getImageRegion( $cw, $ch, $x0, $y0 );
+			foreach ( array( $b, $a ) as $v ) {
+				$v->setImagePage( 0, 0, 0, 0 );
+				$v->resizeImage( $tw, $th, $sc > 1 ? \Imagick::FILTER_TRIANGLE : \Imagick::FILTER_LANCZOS, 1 );
+			}
+			$d = new \ImagickDraw();
+			$d->setFillOpacity( 0 );
+			$d->setStrokeColor( new \ImagickPixel( '#ff2a2a' ) );
+			$d->setStrokeWidth( 2 );
+			$d->rectangle( ( $r['x'] - $x0 ) * $sc - 2, ( $r['y'] - $y0 ) * $sc - 2, ( $r['x'] - $x0 + $r['w'] ) * $sc + 1, ( $r['y'] - $y0 + $r['h'] ) * $sc + 1 );
+			$b->drawImage( $d );
+			$t   = PhotoGeometry::tile_at( $g, $r['x'] + $r['w'] / 2, $r['y'] + $r['h'] / 2 );
+			$pos = null !== $t
+				? 'tile ' . $t['name'] . ': x ' . self::num( 100 * ( $r['x'] - $t['x'] ) / $t['w'] ) . '-' . self::num( 100 * ( $r['x'] + $r['w'] - $t['x'] ) / $t['w'] ) . ', y ' . self::num( 100 * ( $r['y'] - $t['y'] ) / $t['h'] ) . '-' . self::num( 100 * ( $r['y'] + $r['h'] - $t['y'] ) / $t['h'] ) . ' %'
+				: '';
+			$canvas = new \Imagick();
+			$canvas->newImage( max( 760, 2 * $tw + 12 ), $th + 44, new \ImagickPixel( '#202020' ) );
+			$canvas->setImageColorspace( $after->getImageColorspace() );
+			$canvas->compositeImage( $b, \Imagick::COMPOSITE_OVER, 0, 44 );
+			$canvas->compositeImage( $a, \Imagick::COMPOSITE_OVER, $tw + 12, 44 );
+			self::text( $canvas, 6, 17, 'MASK ' . $r['n'] . '/' . $total . '  ' . $r['style'] . '  ' . $pos . '  v' . $state['version'], 13, '#ffd54a' );
+			self::text( $canvas, 6, 37, 'before (red box = masked)', 12, '#ffffff' );
+			self::text( $canvas, $tw + 18, 37, 'after', 12, '#ffffff' );
+			$b->clear();
+			$a->clear();
+			$out[] = self::jpeg_blob( $canvas, 85 );
+		}
+		$before->clear();
+		return $out;
+	}
+
+	/**
+	 * 今の写真の座標で、隠した所の四角（0.9.39）。
+	 *
+	 * @return list<array{n:int,x:int,y:int,w:int,h:int,style:string}>
+	 */
+	private static function mask_rects( array $state ): array {
+		return PhotoGeometry::mask_rects( (array) $state['base'], (array) $state['ops'] );
+	}
+
+	/** k 番目の mask が、直したことの何番目か（0 から。なければ null）。 */
+	private static function mask_op_position( array $state, int $k ): ?int {
+		$n = 0;
+		foreach ( $state['ops'] as $i => $o ) {
+			if ( 'mask' === $o['op'] && ++$n === $k ) {
+				return (int) $i;
+			}
+		}
+		return null;
 	}
 
 	/** 上と左に目盛りを付ける。 */
@@ -901,6 +1048,25 @@ final class PhotoStage {
 			$d->line( $left - 8, $py, $left - 1, $py );
 		}
 		$out->drawImage( $d );
+		// 写真の上にも、目盛りの位置に細い線を引く（端の目盛りだけだと、真ん中の場所を読み違えるため。0.9.39）。
+		$g = new \ImagickDraw();
+		$g->setStrokeWidth( 1 );
+		foreach ( array( array( 'rgba(0,0,0,0.35)', 1 ), array( 'rgba(255,255,255,0.45)', 0 ) ) as [ $color, $off ] ) {
+			$g->setStrokeColor( new \ImagickPixel( $color ) );
+			for ( $p = ceil( $x0 / $sx ) * $sx; $p <= $x1 + 1e-6; $p += $sx ) {
+				$px = $left + ( $p - $x0 ) / max( 1e-6, $x1 - $x0 ) * ( $w - 1 ) + $off;
+				if ( $px > $left + 1 && $px < $left + $w - 2 ) {
+					$g->line( $px, $top, $px, $top + $h - 1 );
+				}
+			}
+			for ( $p = ceil( $y0 / $sy ) * $sy; $p <= $y1 + 1e-6; $p += $sy ) {
+				$py = $top + ( $p - $y0 ) / max( 1e-6, $y1 - $y0 ) * ( $h - 1 ) + $off;
+				if ( $py > $top + 1 && $py < $top + $h - 2 ) {
+					$g->line( $left, $py, $left + $w - 1, $py );
+				}
+			}
+		}
+		$out->drawImage( $g );
 		for ( $p = ceil( $x0 / $sx ) * $sx; $p <= $x1 + 1e-6; $p += $sx ) {
 			$px = $left + ( $p - $x0 ) / max( 1e-6, $x1 - $x0 ) * ( $w - 1 );
 			self::text( $out, (int) max( $left - 4, min( $left + $w - 22, $px - 8 ) ), $top - 10, self::num( $p ), 11, '#ffffff' );
@@ -1026,6 +1192,17 @@ final class PhotoStage {
 		foreach ( $state['ops'] as $o ) {
 			$masks += 'mask' === $o['op'] ? 1 : 0;
 		}
+		$gw    = max( 1, (int) $state['geom']['w'] );
+		$gh    = max( 1, (int) $state['geom']['h'] );
+		$mlist = array();
+		foreach ( self::mask_rects( $state ) as $r ) {
+			$mlist[] = array(
+				'n'     => $r['n'],
+				'style' => $r['style'],
+				'tiles' => PhotoGeometry::touching( $r, $g ),
+				'share' => sprintf( '%.2f%%', 100 * $r['w'] * $r['h'] / ( $gw * $gh ) ),
+			);
+		}
 		return array(
 			'stage_id'          => (string) $state['id'],
 			'version'           => (int) $state['version'],
@@ -1041,8 +1218,10 @@ final class PhotoStage {
 			'tiles'             => array_column( $g['tiles'], 'name' ),
 			'grid'              => $g['cols'] . 'x' . $g['rows'],
 			'masks'             => $masks,
+			'mask_list'         => $mlist,
 			'develop'           => PhotoTone::shown( $state['develop'] ),
 			'viewed_all_latest' => (int) $state['viewed_all'] === (int) $state['version'],
+			'masks_checked'     => array() === $mlist || (int) ( $state['masks_viewed'] ?? 0 ) === (int) $state['version'],
 			'tiles_not_viewed'  => $left,
 		);
 	}
