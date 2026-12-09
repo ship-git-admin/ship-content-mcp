@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.39
+Stable tag: 0.9.40
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・参考の記事・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.40 =
+* 写真を隠す：mask の場所は、先に view-photo の area=region で拡大して見た所（region。区画の名前と区画の中の割合でも指定できる）と、その拡大の中の割合で指定する（拡大を見ないで指定した mask・広すぎる拡大は断る）。拡大の画像の目盛りは、その拡大の中の割合。
+* review-draft：元の記事（read-source で読んだ文）の施工前・施工中にある理由・工程の役割と、タイトル・見出しの工事の目的が、下書きに見当たらないと知らせる（source_reason）。見本にあって空の欄（empty_field）でご要望は見ない。
 
 = 0.9.39 =
 * 写真を隠す：初期の隠し方を、囲んだ四角の中だけを境目のはっきりした細かいモザイクにする style=mosaic に（四角の外は変えない）。区画と拡大の画像に10%ごとの細い線を引く。隠す範囲が写真の2%より広いと知らせる。

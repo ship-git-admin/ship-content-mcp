@@ -62,7 +62,7 @@ final class DraftReview {
 	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field', 'exaggeration', 'caution_word' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'source_reason', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field', 'exaggeration', 'caution_word' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -1064,6 +1064,201 @@ final class DraftReview {
 		return array_slice( self::copy_runs( $mine, $others, $theirs, $policy ), 0, self::CROSS_KIND_MAX );
 	}
 
+	/** 元の記事の理由の文：この字数以上の言葉（漢字・カタカナ）が、下書きの近い2文の中にこの割合以上あれば「入っている」とみる。 */
+	public const REASON_COVER = 0.5;
+	/** 1つの知らせに並べる、元の記事の文の数。 */
+	public const REASON_LIST = 8;
+	/** 理由・役割・目的の文の目印。 */
+	private const REASON_RE = '/未施工|しないと|しなければ|ないと|不十分|行われていない|残したまま|放置|原因|つなが|招|防[ぎぐげ止]|守[るりれ]|役割|ため|目的|高め|向上|回復|保護|リスク|おそれ|恐れ|可能性|弱くな|やすくな/u';
+	/** どの文にも出る言葉（数えない）。 */
+	private const REASON_STOP = array( '未施工', '場合', '施工', '工程', '作業', '必要', '重要', '可能性', '可能', '状態', '部分', '今回', '外壁', '塗装', '工事', '施工事例', '事例', '効果', '性能' );
+
+	/**
+	 * 元の記事の理由・工程の役割・工事の目的が、下書きに入っているか（0.9.40）。
+	 *
+	 * 2026-12-09、制作方針に「元の記事の理由と工事の目的は削らない」と書いても、AI は施工中を短くまとめ、元の記事の
+	 * 工程ごとの「役割」「しないと起きること」を落とした。元の記事（read-source で読んだ文）の施工前・施工中の節から、
+	 * 理由の目印のある文を取り出し、その文の言葉の半分以上が下書きの近い2文に出ていなければ、落ちたとみて知らせる。
+	 * 言い換えで書けていれば当たらないこともある（AI は確かめて、入れない文は理由を報告に書く）。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function source_reason_findings( array $reading, ?string $source ): array {
+		if ( null === $source || '' === trim( $source ) ) {
+			return array();
+		}
+		$units = self::source_reason_units( $source );
+		if ( array() === $units ) {
+			return array();
+		}
+		$windows = array();
+		foreach ( $reading as $r ) {
+			if ( '題名' === $r['where'] || self::is_voice_field( $r['where'] ) ) {
+				continue;
+			}
+			$ss = self::sentences( $r['text'] );
+			$n  = count( $ss );
+			for ( $i = 0; $i < $n; $i++ ) {
+				$windows[] = self::reason_norm( $ss[ $i ] . ( $i + 1 < $n ? $ss[ $i + 1 ] : '' ) );
+			}
+		}
+		if ( array() === $windows ) {
+			return array();
+		}
+		$missing = array();
+		foreach ( $units as $u ) {
+			$tokens = self::reason_tokens( $u['text'] );
+			if ( count( $tokens ) < ( 'heading' === $u['section'] ? 1 : 2 ) ) {
+				continue;
+			}
+			$best = 0.0;
+			foreach ( $windows as $w ) {
+				$hit = 0;
+				foreach ( $tokens as $tk ) {
+					if ( self::token_in( $tk, $w ) ) {
+						++$hit;
+					}
+				}
+				$best = max( $best, $hit / count( $tokens ) );
+				if ( $best >= self::REASON_COVER ) {
+					break;
+				}
+			}
+			if ( $best < self::REASON_COVER ) {
+				$missing[ $u['section'] ][] = ( '' !== $u['label'] ? '【' . $u['label'] . '】' : '' ) . '「' . self::cut( $u['text'], 70 ) . '」';
+			}
+		}
+		$names = array(
+			'heading' => '元の記事のタイトル・見出しにある工事の目的',
+			'before'  => '元の記事の施工前にある、症状をそのままにしたときのリスク',
+			'during'  => '元の記事の施工中にある、工程ごとの役割・しないと起きること',
+		);
+		$where = array(
+			'heading' => 'コンセプト説明文',
+			'before'  => '施工前',
+			'during'  => '施工中',
+		);
+		$out = array();
+		foreach ( array( 'heading', 'before', 'during' ) as $sec ) {
+			if ( empty( $missing[ $sec ] ) ) {
+				continue;
+			}
+			$list = $missing[ $sec ];
+			$more = count( $list ) > self::REASON_LIST ? '（ほか ' . ( count( $list ) - self::REASON_LIST ) . ' 文）' : '';
+			$out[] = array(
+				'where'   => $where[ $sec ],
+				'kind'    => 'source_reason',
+				'message' => $names[ $sec ] . 'が、下書きに見当たりません（' . count( $list ) . ' 文）：' . implode( '、', array_slice( $list, 0, self::REASON_LIST ) ) . $more . '。その工程・症状の欄に、この家の話として入れてください（言葉は活かしてよく、文の形はこの記事に合わせる。施工中は、まとまりの中で工程ごとに書く）。別の言い方で書けているなら、そのままでかまいません。入れない文は理由を報告に書きます。',
+				'excerpt' => '',
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * 元の記事の文から、理由の文を取り出す。read-source の文（「## 見出し」「【ラベル】本文」「[写真 n] …」の形）を読む。
+	 *
+	 * @return list<array{section:string,label:string,text:string}>
+	 */
+	public static function source_reason_units( string $source ): array {
+		$units = array();
+		$sec   = '';
+		$label = '';
+		$seen  = array();
+		$first = true;
+		foreach ( preg_split( '/\R/u', $source ) ?: array() as $line ) {
+			$line = trim( $line );
+			if ( '' === $line ) {
+				continue;
+			}
+			if ( preg_match( '/^(#{2,3})\s*(.+)$/u', $line, $m ) ) {
+				$head  = trim( $m[2] );
+				$label = '';
+				if ( preg_match( '/施工前|工事前|ビフォー|before/iu', $head ) ) {
+					$sec = 'before';
+				} elseif ( preg_match( '/施工中|工事中|施工の様子|工程|作業の様子/u', $head ) ) {
+					$sec = 'during';
+				} elseif ( preg_match( '/施工後|工事後|完成|アフター|お客様|スタッフ|概要|after/iu', $head ) ) {
+					$sec = '';
+				} elseif ( '' === $sec || $first ) {
+					// 記事のタイトル・見出し：工事の目的（〜を防ぐ・〜を回復）の所だけ。
+					foreach ( preg_split( '/[｜|]/u', $head ) ?: array() as $part ) {
+						if ( preg_match( '/防[ぎぐ止]|守[るり]|回復|改善|長持ち/u', $part ) ) {
+							$units[] = array(
+								'section' => 'heading',
+								'label'   => '',
+								'text'    => trim( $part ),
+							);
+						}
+					}
+					$sec = '';
+				}
+				$first = false;
+				continue;
+			}
+			if ( '' === $sec || preg_match( '/^\[写真 \d+\]/u', $line ) ) {
+				continue;
+			}
+			if ( preg_match( '/^【([^】]*)】?(.*)$/u', $line, $m ) && false !== mb_strpos( $line, '】' ) ) {
+				$label = trim( (string) preg_replace( '/[｜|].*$/u', '', $m[1] ) );
+				$line  = trim( $m[2] );
+				if ( '' === $line ) {
+					continue;
+				}
+			}
+			foreach ( self::sentences( $line ) as $s ) {
+				if ( 1 !== preg_match( self::REASON_RE, $s ) || isset( $seen[ $s ] ) ) {
+					continue;
+				}
+				$seen[ $s ] = true;
+				$units[]    = array(
+					'section' => $sec,
+					'label'   => $label,
+					'text'    => $s,
+				);
+			}
+		}
+		return $units;
+	}
+
+	/**
+	 * 文の言葉（漢字・カタカナの2字以上のつながり。どの文にも出る言葉は除く）。
+	 *
+	 * @return list<string>
+	 */
+	private static function reason_tokens( string $s ): array {
+		$s = self::reason_norm( $s );
+		preg_match_all( '/[\p{Han}\x{30A0}-\x{30FF}ー]{2,}/u', $s, $m );
+		$out = array();
+		foreach ( $m[0] as $tk ) {
+			if ( ! in_array( $tk, self::REASON_STOP, true ) ) {
+				$out[ $tk ] = true;
+			}
+		}
+		return array_keys( $out );
+	}
+
+	/** 同じ物の言い方の違いをそろえる（クラック・ヒビ割れ、侵入・浸入、サビ・錆）。 */
+	private static function reason_norm( string $s ): string {
+		return (string) preg_replace(
+			array( '/クラック|ヒビ割れ|ひび割れ|ひびわれ|亀裂/u', '/侵入|入り込/u', '/サビ|さび/u', '/(?<![\p{Han}])雨漏/u' ),
+			array( 'ヒビ', '浸入', '錆', '雨漏' ),
+			$s
+		);
+	}
+
+	/** 言葉が文にあるか（3字以上の言葉は、頭か終わりの2字があればよい。防水性能 と 防水性 など）。 */
+	private static function token_in( string $tk, string $w ): bool {
+		if ( false !== mb_strpos( $w, $tk ) ) {
+			return true;
+		}
+		if ( mb_strlen( $tk ) >= 3 ) {
+			return false !== mb_strpos( $w, mb_substr( $tk, 0, 2 ) ) || false !== mb_strpos( $w, mb_substr( $tk, -2 ) );
+		}
+		return false;
+	}
+
 	/**
 	 * 参考の記事にしかない事実の言葉（0.9.38）。参考の記事の商品名・カタカナの言葉（References::terms）が下書きにあり、
 	 * 元の資料（read-source で読んだ元の記事の文）にない。元の資料が分からないとき（メモ・写真から作った）は商品名だけを見る。
@@ -1395,7 +1590,8 @@ final class DraftReview {
 	public static function empty_field_findings( array $mine, array $base ): array {
 		$out = array();
 		foreach ( $base as $sec => $n ) {
-			if ( $n < self::EMPTY_MIN || ( $mine[ $sec ] ?? 0 ) > 0 || self::is_voice_field( (string) $sec ) || self::is_summary_field( (string) $sec ) ) {
+			if ( $n < self::EMPTY_MIN || ( $mine[ $sec ] ?? 0 ) > 0 || self::is_voice_field( (string) $sec ) || self::is_summary_field( (string) $sec ) || 1 === preg_match( '/ご要望|要望/u', (string) $sec ) ) {
+				// ご要望は、資料にないときは作らずに空にして聞く（0.9.40。作ったご要望が事実の形になり、読み手が作り話と読んだ）。
 				continue;
 			}
 			$out[] = array(

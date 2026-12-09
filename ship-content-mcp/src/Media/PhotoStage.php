@@ -34,6 +34,11 @@ final class PhotoStage {
 	public const MAX_OPS      = 80;
 	public const MASK_MAX     = 0.25;
 
+	/**
+	 * mask の拡大（region）の大きさの上限（写真の幅・高さに対する割合。0.9.40）。広い所を拡大しても、目盛り1つ分のずれは小さくならない。
+	 */
+	public const ZOOM_MAX = 0.5;
+
 	/** 隠す範囲がこれより広い（写真の面積の割合）と知らせる（0.9.39。塗る fill は除く）。 */
 	public const MASK_WIDE = 0.02;
 
@@ -360,9 +365,11 @@ final class PhotoStage {
 				} elseif ( 'REGION' === $area ) {
 					$r = PhotoGeometry::area_px( (array) ( $in['region'] ?? array() ), $w, $h, $g );
 					if ( null === $r ) {
-						throw new DomainError( 'PHOTO-004', 'bad region', false, 'region（x・y・w・h は写真全体の割合 0〜100）が正しくありません' );
+						throw new DomainError( 'PHOTO-004', 'bad region', false, 'region が正しくありません（tile があればその区画の中の割合、なければ写真全体の割合で、x・y・w・h は 0〜100）' );
 					}
-					$out = self::render_region( $im, $r, $w, $h, ( $original ? 'ORIGINAL ' : '' ) . 'ZOOM  v' . $state['version'] );
+					$out = self::render_region( $im, $r, ( $original ? 'ORIGINAL ' : '' ) . 'ZOOM  v' . $state['version'] );
+					// mask はこの拡大の中の割合で指定する（0.9.40）。見た拡大を覚えておく。
+					$state['zooms_viewed'][ self::zoom_key( $r ) ] = true;
 				} else {
 					$t = PhotoGeometry::tile( $g, $area );
 					if ( null === $t ) {
@@ -410,10 +417,7 @@ final class PhotoStage {
 					$grid = PhotoGeometry::grid( (int) $geom['w'], (int) $geom['h'] );
 					switch ( $type ) {
 						case 'mask':
-							$r = PhotoGeometry::area_px( (array) ( $op['area'] ?? array() ), (int) $geom['w'], (int) $geom['h'], $grid );
-							if ( null === $r ) {
-								throw new DomainError( 'PHOTO-004', 'bad mask area #' . $n, false, ( $n + 1 ) . '番目：area が正しくありません（tile は区画の名前、x・y・w・h はその区画の中の割合 0〜100。tile を省くと写真全体の割合）' );
-							}
+							$r = self::mask_area( (array) ( $op['area'] ?? array() ), $state, $grid, $n );
 							if ( $r['w'] * $r['h'] > self::MASK_MAX * $geom['w'] * $geom['h'] ) {
 								throw new DomainError( 'PHOTO-004', 'mask too large #' . $n, false, ( $n + 1 ) . '番目：隠す範囲が広すぎます（写真の ' . (int) ( self::MASK_MAX * 100 ) . '% まで）。隠す物（表札・ナンバー・文字の所）だけを、少し余白を付けて囲んでください' );
 							}
@@ -466,6 +470,7 @@ final class PhotoStage {
 								'h' => $r['h'],
 							);
 							$state['tiles_viewed'] = array();
+							$state['zooms_viewed'] = array();
 							$done[]                = 'crop ' . $r['w'] . 'x' . $r['h'];
 							break;
 						case 'rotate':
@@ -484,6 +489,7 @@ final class PhotoStage {
 								);
 							}
 							$state['tiles_viewed'] = array();
+							$state['zooms_viewed'] = array();
 							$done[]                = 'rotate ' . $deg;
 							break;
 						case 'develop':
@@ -502,6 +508,7 @@ final class PhotoStage {
 							array_pop( $state['ops'] );
 							$state['geom']         = self::geom_after( $state );
 							$state['tiles_viewed'] = array();
+							$state['zooms_viewed'] = array();
 							$done[]                = 'undo';
 							break;
 						case 'reset':
@@ -509,6 +516,7 @@ final class PhotoStage {
 							$state['develop']      = null;
 							$state['geom']         = $state['base'];
 							$state['tiles_viewed'] = array();
+							$state['zooms_viewed'] = array();
 							$done[]                = 'reset';
 							break;
 						default:
@@ -933,17 +941,18 @@ final class PhotoStage {
 	}
 
 	/**
-	 * 拡大：写真全体の割合で指定した所を切り出し、長辺 REGION_MAX まで広げる（4倍まで）。目盛りは写真全体の割合。
+	 * 拡大：指定した所を切り出し、長辺 REGION_MAX まで広げる（4倍まで）。目盛りは、この拡大の中の割合（0〜100。0.9.40）。
+	 * mask の area は、同じ region と、この目盛りの割合で指定する。
 	 *
 	 * @param array{x:int,y:int,w:int,h:int} $r
 	 */
-	private static function render_region( \Imagick $im, array $r, int $w, int $h, string $title ): string {
+	private static function render_region( \Imagick $im, array $r, string $title ): string {
 		$v  = $im->getImageRegion( $r['w'], $r['h'], $r['x'], $r['y'] );
 		$sc = min( 4.0, self::REGION_MAX / max( $r['w'], $r['h'] ) );
 		if ( abs( $sc - 1.0 ) > 0.01 ) {
 			$v->resizeImage( (int) round( $r['w'] * $sc ), (int) round( $r['h'] * $sc ), $sc > 1 ? \Imagick::FILTER_TRIANGLE : \Imagick::FILTER_LANCZOS, 1 );
 		}
-		$out = self::ruled( $v, 100 * $r['x'] / $w, 100 * ( $r['x'] + $r['w'] ) / $w, 100 * $r['y'] / $h, 100 * ( $r['y'] + $r['h'] ) / $h, $title . '   (x,y % of whole photo)' );
+		$out = self::ruled( $v, 0.0, 100.0, 0.0, 100.0, $title . '   (x,y % inside this zoom. lines every 10%. mask: same region + these %)' );
 		$v->clear();
 		return self::jpeg_blob( $out, 85 );
 	}
@@ -1005,6 +1014,63 @@ final class PhotoStage {
 		}
 		$before->clear();
 		return $out;
+	}
+
+	/**
+	 * mask の場所（0.9.40）。area は、拡大（view-photo area=region）に使った region と、その拡大の中の割合 x・y・w・h。
+	 *
+	 * 2026-12-09、AI が区画（長辺 800px）の10%の目盛りで隠す所を読み、目盛り1つ分（約70px）ずれて、ナンバー・電柱の札の
+	 * 半分が見えたまま・何もない所を隠した。拡大の中で指定すれば、同じ読み違いでも写真の上のずれは数分の1になる。
+	 * 拡大を見ないで指定した mask は受け付けない。
+	 *
+	 * @param array<string,mixed>                                                               $area
+	 * @param array<string,mixed>                                                               $state
+	 * @param array{cols:int,rows:int,tiles:list<array{name:string,x:int,y:int,w:int,h:int}>} $grid
+	 * @return array{x:int,y:int,w:int,h:int}
+	 * @throws DomainError
+	 */
+	private static function mask_area( array $area, array $state, array $grid, int $n ): array {
+		$w   = (int) $state['geom']['w'];
+		$h   = (int) $state['geom']['h'];
+		$how = '（隠す物を区画の画像で見つけたら、そのまわり（物の2〜4倍の広さ）を view-photo の area=region・region {tile, x, y, w, h} で拡大して見て、mask の area に同じ region と、拡大の画像の目盛りで読んだ割合 x・y・w・h を入れます）';
+		if ( ! isset( $area['region'] ) || ! is_array( $area['region'] ) ) {
+			throw new DomainError( 'PHOTO-004', 'mask needs region #' . $n, false, ( $n + 1 ) . '番目：mask の area には region（拡大に使った所）が要ります' . $how );
+		}
+		$z = PhotoGeometry::area_px( (array) $area['region'], $w, $h, $grid );
+		if ( null === $z ) {
+			throw new DomainError( 'PHOTO-004', 'bad mask region #' . $n, false, ( $n + 1 ) . '番目：area.region が正しくありません（tile があればその区画の中の割合、なければ写真全体の割合で、x・y・w・h は 0〜100）' );
+		}
+		if ( $z['w'] > self::ZOOM_MAX * $w + 1 || $z['h'] > self::ZOOM_MAX * $h + 1 ) {
+			throw new DomainError( 'PHOTO-004', 'mask region too large #' . $n, false, ( $n + 1 ) . '番目：area.region が広すぎます（写真の幅・高さの ' . (int) ( 100 * self::ZOOM_MAX ) . '% まで）。隠す物のまわりだけを拡大してください' . $how );
+		}
+		if ( empty( $state['zooms_viewed'][ self::zoom_key( $z ) ] ) ) {
+			throw new DomainError( 'PHOTO-004', 'mask region not viewed #' . $n, false, ( $n + 1 ) . '番目：この region の拡大をまだ見ていません。先に view-photo を area=region と同じ region で呼んで、拡大の画像の目盛りで場所を読んでください' );
+		}
+		$r = PhotoGeometry::area_px(
+			array(
+				'x' => $area['x'] ?? 0,
+				'y' => $area['y'] ?? 0,
+				'w' => $area['w'] ?? 0,
+				'h' => $area['h'] ?? 0,
+			),
+			$z['w'],
+			$z['h'],
+			array( 'tiles' => array() )
+		);
+		if ( null === $r ) {
+			throw new DomainError( 'PHOTO-004', 'bad mask area #' . $n, false, ( $n + 1 ) . '番目：area の x・y・w・h（拡大の中の割合 0〜100）が正しくありません' );
+		}
+		return array(
+			'x' => $z['x'] + $r['x'],
+			'y' => $z['y'] + $r['y'],
+			'w' => $r['w'],
+			'h' => $r['h'],
+		);
+	}
+
+	/** 拡大した所の印（写真の座標の四角）。 */
+	private static function zoom_key( array $r ): string {
+		return (int) $r['x'] . ',' . (int) $r['y'] . ',' . (int) $r['w'] . ',' . (int) $r['h'];
 	}
 
 	/**

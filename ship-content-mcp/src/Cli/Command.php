@@ -17,6 +17,7 @@ use ShipContentMcp\Content\PostTypes;
 use ShipContentMcp\Content\StructureLock;
 use ShipContentMcp\Content\TermService;
 use ShipContentMcp\Core\Consts;
+use ShipContentMcp\Core\DomainError;
 use ShipContentMcp\Core\Settings;
 use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\Media\PhotoGeometry;
@@ -861,7 +862,37 @@ final class Command {
 			$t_mz_note
 		);
 
-		// --- IP ---
+		// --- 隠す所は拡大の中で指定する（0.9.40） ---
+		$t_ma = new \ReflectionMethod( PhotoStage::class, 'mask_area' );
+		$t_ma->setAccessible( true );
+		$t_zk = new \ReflectionMethod( PhotoStage::class, 'zoom_key' );
+		$t_zk->setAccessible( true );
+		$t_gr = PhotoGeometry::grid( 1600, 1200 );
+		$t_st = array(
+			'geom'         => array( 'w' => 1600, 'h' => 1200 ),
+			'zooms_viewed' => array( $t_zk->invoke( null, array( 'x' => 160, 'y' => 120, 'w' => 160, 'h' => 120 ) ) => true ),
+		);
+		$t_mr = $t_ma->invoke( null, array( 'region' => array( 'x' => 10, 'y' => 10, 'w' => 10, 'h' => 10 ), 'x' => 50, 'y' => 50, 'w' => 25, 'h' => 25 ), $t_st, $t_gr, 0 );
+		$t_er = array();
+		foreach ( array(
+			array( 'x' => 10, 'y' => 10, 'w' => 5, 'h' => 5 ),
+			array( 'region' => array( 'x' => 30, 'y' => 30, 'w' => 10, 'h' => 10 ), 'x' => 0, 'y' => 0, 'w' => 50, 'h' => 50 ),
+			array( 'region' => array( 'x' => 0, 'y' => 0, 'w' => 80, 'h' => 30 ), 'x' => 0, 'y' => 0, 'w' => 50, 'h' => 50 ),
+		) as $t_bad ) {
+			try {
+				$t_ma->invoke( null, $t_bad, $t_st, $t_gr, 0 );
+				$t_er[] = 'ok';
+			} catch ( DomainError $e ) {
+				$t_er[] = $e->getMessage();
+			}
+		}
+		$this->check(
+			'T82 mask は拡大した region の中の割合で指定する（region なし・見ていない拡大・広すぎる拡大は断る）（0.9.40）',
+			array( 'x' => 240, 'y' => 180, 'w' => 40, 'h' => 30 ) === $t_mr && array( 'mask needs region #0', 'mask region not viewed #0', 'mask region too large #0' ) === $t_er,
+			json_encode( $t_mr ) . ' ' . implode( ' / ', $t_er )
+		);
+
+		// --- IP ---		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 
 		AuditLog::mute( false );

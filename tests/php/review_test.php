@@ -250,9 +250,24 @@ t( '並べ方：2カラムに写真1枚は出ない', array() === R::layout_find
 $f = R::layout_findings( $lv( array( $unit( 2 ) ), array( $head( '撤去' ), $txt( '壁を撤去しました。' ) ), array( $unit( 2 ) ) ) );
 t( '並べ方：写真のない中セクションに文 → section_no_photo', array( 'section_no_photo' ) === $kinds( $f ) && str_ends_with( $f[0]['where'], '中セクション' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
 t( '並べ方：写真のある並びが1つだけなら出ない（概要の表など）', array() === R::layout_findings( array( '概要' => array( array( 'ブロック' => '地域（Area）', '地域' => '見本町' ) ), 'フォーマット' => array( array( 'ブロック' => 'x', 'u' => array( $unit( 2 ) ) ) ) ) ) );
-$f = R::empty_field_findings( array( 'コンセプト' => 30 ), array( 'コンセプト' => 30, 'お客様からのご要望' => 60, 'お客様からの声' => 80, 'ディスクリプション' => 90, '短い欄' => 5 ) );
-t( '空の欄：見本にあって空 → empty_field（声・説明文・短い欄は見ない）', array( 'empty_field' ) === $kinds( $f ) && 'お客様からのご要望' === $f[0]['where'] && str_contains( $f[0]['message'], '60 字' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+$f = R::empty_field_findings( array( 'コンセプト' => 30 ), array( 'コンセプト' => 30, 'ご提案内容' => 60, 'お客様からのご要望' => 60, 'お客様からの声' => 80, 'ディスクリプション' => 90, '短い欄' => 5 ) );
+t( '空の欄：見本にあって空 → empty_field（声・説明文・短い欄・ご要望は見ない。0.9.40）', array( 'empty_field' ) === $kinds( $f ) && 'ご提案内容' === $f[0]['where'] && str_contains( $f[0]['message'], '60 字' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
 t( '種類の一覧に 0.9.39 の4つ', array() === array_diff( array( 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field' ), R::KINDS ) );
+
+// ---- 0.9.40：元の記事の理由・工程の役割・工事の目的の抜け（架空の元の記事） ----
+$src = "施工事例\n\n## 【見本町】雨漏りを防ぐ塗装工事｜見本の家\n\n### 劣化した外壁を補修し、防水性・耐久性を回復\n\n## 工事の概要\n\n工期 ｜ 約1週間\n\n## 施工前の様子\n\n[写真 1] 【塗膜の剥がれ】剥がれ部分から雨水が直接侵入し、内部腐食の原因となるリスクがあります。\n\n【塗膜の剥がれ】剥がれ部分から雨水が直接侵入し、内部腐食の原因となるリスクがあります。\n\n## 施工中の様子\n\n[写真 2] 【外壁下塗り】\n\n【外壁下塗り】\n\n下地と塗料の密着を高める接着面となります。\n\n未施工の場合、塗膜が剥がれやすくなります。\n\n【外壁中塗り】\n\n塗料に厚みを出すことで、防水性能と耐久性を向上させます。\n\n## 施工後の様子\n\n外壁のヒビ割れが解消され、防水性が向上しました。\n";
+$u = R::source_reason_units( $src );
+t( '元の記事の理由：見出しの目的・施工前のリスク・施工中の役割を取り出す（施工後・概要・写真の行は読まない）', 2 === count( array_filter( $u, static fn( $x ) => 'heading' === $x['section'] ) ) && 1 === count( array_filter( $u, static fn( $x ) => 'before' === $x['section'] ) ) && 3 === count( array_filter( $u, static fn( $x ) => 'during' === $x['section'] ) ) && '外壁下塗り' === $u[3]['label'], json_encode( $u, JSON_UNESCAPED_UNICODE ) );
+$thin = array( array( 'where' => '施工中 › テキスト', 'text' => '下塗り・中塗り・上塗りの順に塗り重ねました。' ) );
+$f = R::source_reason_findings( $thin, $src );
+t( '元の記事の理由：落ちていれば source_reason（目的・施工前・施工中の3件）', array( 'source_reason', 'source_reason', 'source_reason' ) === $kinds( $f ) && str_contains( $f[2]['message'], '【外壁下塗り】' ) && str_contains( $f[2]['message'], '（2 文）' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+$full = array(
+	array( 'where' => 'コンセプト説明文', 'text' => 'ヒビ割れを補修し、防水性と耐久性を回復させ、雨漏りを防ぐ工事です。' ),
+	array( 'where' => '施工前 › テキスト', 'text' => '塗膜の剥がれた所から雨水が浸入し、内部の腐食の原因になるおそれがありました。' ),
+	array( 'where' => '施工中 › テキスト', 'text' => "下塗りは、下地と塗料の密着を高める接着の役割です。下塗りをしないと塗膜が剥がれやすくなります。\n中塗りで塗料に厚みを出し、防水性と耐久性を高めました。" ),
+);
+t( '元の記事の理由：言い方が違っても入っていれば出ない（侵入・浸入をそろえる）', array() === R::source_reason_findings( $full, $src ), json_encode( R::source_reason_findings( $full, $src ), JSON_UNESCAPED_UNICODE ) );
+t( '元の記事の理由：元の記事の文がなければ出ない', array() === R::source_reason_findings( $thin, null ) && array() === R::source_reason_findings( $thin, "メモだけ\n外壁を塗りました。" ) && in_array( 'source_reason', R::KINDS, true ) );
 
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

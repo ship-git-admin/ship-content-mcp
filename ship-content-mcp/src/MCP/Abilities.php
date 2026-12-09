@@ -66,7 +66,7 @@ final class Abilities {
 	public const STEPS = array(
 		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。元の記事（ほかのサイトのページ）の URL を渡されたら read-source で読む（本文の文と写真の一覧を、ページに出てくる順に返す。自分でページを開くより確か）。写真を登録する前に search-posts で、同じ元の記事から作った記事・下書きがないかを確かめる（あれば新しく作らず、制作担当者に知らせる）。次に get-acf-schema で入力欄を読む。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てと分量に合わせる（見本より大きく短くしない）。元の資料の組み立ては写さず、事実だけを使う。参考の記事（post_types[].references.count が 1 以上）があれば、書く前に get-reference-articles（work に工事の内容）で近いものを読み、欄ごとに何をどの順番で、どこまで深く書くかを参考にする（言い回しは写さず、参考の記事にしかない工程・材料・商品名・数字は使わない）。',
 		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
-		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ edit-photo：見つけた物を mask で隠す（area は区画の名前と区画の中の割合 0〜100。区画の画像の10%ごとの線で場所を読む。隠すのは読める文字と顔の所だけで、車・看板・人の全体は囲まない。初期の style=mosaic は囲んだ四角の中だけを細かいモザイクにする。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所ごとに、隠す前（赤い枠）と後の拡大も返る。文字が枠からはみ出していたら remove_mask か undo で外して囲み直す）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画があると PHOTO-003 で登録しない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
+		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕・ガスボンベ・車体の文字、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ 見つけた物ごとに、view-photo の area=region で、そのまわり（物の2〜4倍の広さ）を region {tile, x, y, w, h} で拡大して見て、edit-photo の mask で隠す（area は、同じ region と、拡大の画像の目盛りで読んだ割合 x・y・w・h。区画の割合では指定できない。隠すのは読める文字と顔の所だけで、車・看板・人の全体は囲まない。初期の style=mosaic は囲んだ四角の中だけを細かいモザイクにする。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所ごとに、隠す前（赤い枠）と後の拡大も返る。文字が枠からはみ出していたら remove_mask か undo で外して囲み直す）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画があると PHOTO-003 で登録しない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
 		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する。元の記事から作ったときは source_url に元の記事の URL を入れる）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
 		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、meta.report の項目を付けて制作担当者に報告する。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中では一覧を読み直せないアプリが多いので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（鍵は AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
@@ -552,9 +552,9 @@ final class Abilities {
 			'minimum' => 0,
 			'maximum' => 100,
 		);
-		$area     = array(
+		$region   = array(
 			'type'                 => 'object',
-			'description'          => '場所。tile（区画の名前。例 B2）があれば、x・y・w・h はその区画の中の割合（0〜100。view-photo の区画の目盛りと同じ）。tile を省くと写真全体の割合。',
+			'description'          => '拡大する所。tile（区画の名前。例 B2）があれば、x・y・w・h はその区画の中の割合（0〜100。区画の画像の目盛りと同じ）。tile を省くと写真全体の割合。',
 			'properties'           => array(
 				'tile' => array(
 					'type'      => 'string',
@@ -564,6 +564,23 @@ final class Abilities {
 				'y'    => $pct,
 				'w'    => $pct,
 				'h'    => $pct,
+			),
+			'required'             => array( 'x', 'y', 'w', 'h' ),
+			'additionalProperties' => false,
+		);
+		$area     = array(
+			'type'                 => 'object',
+			'description'          => '場所。mask：region（view-photo の area=region で拡大して見た所。そのときと同じ値）と、その拡大の画像の目盛りで読んだ割合 x・y・w・h（0〜100）。crop：tile（区画の名前）とその区画の中の割合、tile を省くと写真全体の割合。',
+			'properties'           => array(
+				'region' => $region,
+				'tile'   => array(
+					'type'      => 'string',
+					'maxLength' => 4,
+				),
+				'x'      => $pct,
+				'y'      => $pct,
+				'w'      => $pct,
+				'h'      => $pct,
 			),
 			'required'             => array( 'x', 'y', 'w', 'h' ),
 			'additionalProperties' => false,
@@ -663,7 +680,7 @@ final class Abilities {
 		self::add(
 			self::VIEW_PHOTO,
 			'作業場所の写真を見る',
-			'View the staged photo as an image（作業場所の写真を画像で見る。返事は画像だけ）。area=check：全体と全部の区画を1回で（1枚目が全体、続けて区画ごとに元の大きさの画像。並べて1枚にはしない）。写真の確かめはふつうこれを使う。area=all：写真全体（長辺 1280px まで縮小し、区画の線と名前を描いたもの）。area=区画の名前（A1・B2 など）：その区画を元の大きさで（上と左の目盛りは、その区画の中の割合 0〜100。edit-photo の area にそのまま使える）。area=region と region（写真全体の割合 x・y・w・h）：その所を拡大（目盛りは写真全体の割合）。area=masks：隠した所ごとに、隠す前（赤い枠）と隠した後を並べて拡大（area=check にも入る）。区画と拡大の画像には、10%ごとに細い線が引いてある。original=true で、直す前の写真。外観の写る写真は、全部の区画を元の大きさで見て（check か、区画の名前を1つずつ）、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕、人の顔を探す。register-photo の前に、最後の直しの後の全体（all）と隠した所の前と後（masks）、kind=exterior では全部の区画を見ていることが要る（隠した区画は隠した後にもう一度。check で全部まとめて見られる）。',
+			'View the staged photo as an image（作業場所の写真を画像で見る。返事は画像だけ）。area=check：全体と全部の区画を1回で（1枚目が全体、続けて区画ごとに元の大きさの画像。並べて1枚にはしない）。写真の確かめはふつうこれを使う。area=all：写真全体（長辺 1280px まで縮小し、区画の線と名前を描いたもの）。area=区画の名前（A1・B2 など）：その区画を元の大きさで（上と左の目盛りは、その区画の中の割合 0〜100。edit-photo の area にそのまま使える）。area=region と region（tile と区画の中の割合 x・y・w・h。tile を省くと写真全体の割合）：その所を拡大（目盛りは、この拡大の中の割合 0〜100）。隠す物は、区画で見つけたら、そのまわり（物の2〜4倍の広さ、写真の幅・高さの半分まで）を拡大し、edit-photo の mask に同じ region と拡大の目盛りの割合を入れる（拡大を見ないで mask はできない）。area=masks：隠した所ごとに、隠す前（赤い枠）と隠した後を並べて拡大（area=check にも入る）。区画と拡大の画像には、10%ごとに細い線が引いてある。original=true で、直す前の写真。外観の写る写真は、全部の区画を元の大きさで見て（check か、区画の名前を1つずつ）、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕・ガスボンベ・車体の文字、人の顔を探す。register-photo の前に、最後の直しの後の全体（all）と隠した所の前と後（masks）、kind=exterior では全部の区画を見ていることが要る（隠した区画は隠した後にもう一度。check で全部まとめて見られる）。',
 			array(
 				'type'                 => 'object',
 				'properties'           => array(
@@ -674,18 +691,7 @@ final class Abilities {
 						'maxLength'   => 6,
 						'description' => 'check（全体・隠した所の前と後・全部の区画）・all・masks・region・区画の名前（A1 など）。',
 					),
-					'region'   => array(
-						'type'                 => 'object',
-						'description'          => 'area=region のとき。写真全体の割合（0〜100）。',
-						'properties'           => array(
-							'x' => $pct,
-							'y' => $pct,
-							'w' => $pct,
-							'h' => $pct,
-						),
-						'required'             => array( 'x', 'y', 'w', 'h' ),
-						'additionalProperties' => false,
-					),
+					'region'   => $region,
 					'original' => array(
 						'type'        => 'boolean',
 						'description' => 'true なら直す前の写真（見比べるとき）。',
@@ -701,7 +707,7 @@ final class Abilities {
 		self::add(
 			self::EDIT_PHOTO,
 			'作業場所の写真を直す',
-			'Edit the staged photo: mask / develop / crop / rotate（作業場所の写真を直す）。operations を順に当てる。mask：個人情報・ほかの会社の名前・電話番号を隠す（area は tile と、その区画の中の割合 x・y・w・h。区画の画像の10%ごとの線で読む。tile を省くと写真全体の割合。隠すのは読める文字と顔の所だけで、文字の所を少しの余白で囲む（車・看板・人の全体は囲まない）。style=mosaic（初期）は囲んだ四角の中だけを境目のはっきりした細かいモザイクにする、blur はぼかし（四角より少し広くにじむ）、fill は周りの色で塗る＝工事黒板の名前・住所の欄など。color「#RRGGBB」で塗る色も指定できる）。remove_mask：index（隠した所の番号。返事の mask_list の n）の mask だけを外す（場所がずれたとき）。develop：完成後（施工後）の写真の仕上げ（現像。preset=after、外壁が濃い色（紺・黒・濃いグレー・濃い茶）なら after_dark。写真を見て exposure（露光量 EV。-1〜1.5）・shadows（0〜1）・contrast（0〜0.5）・vibrance（0〜0.8）・noise（空の色のムラを抑える 0〜1）を変えてよい。写真全体に同じだけかかる。工事前・工事中の写真にはかけない）。develop_off：仕上げを外す。crop：切り出し（制作担当者が指示したときと、制作方針の例外のときだけ。area と aspect「4:3」）。rotate：degrees 90・180・270（時計回り）。undo：最後の直しを取り消す。reset：全部の直しを外す。毎回、元の写真から作り直すので画質は落ちない。直した後は view-photo の area=check で、全体・隠した所の前と後・区画を見て確かめる。',
+			'Edit the staged photo: mask / develop / crop / rotate（作業場所の写真を直す）。operations を順に当てる。mask：個人情報・ほかの会社の名前・電話番号を隠す（area は region（先に view-photo の area=region で拡大して見た所。そのときと同じ値）と、その拡大の画像の目盛りで読んだ割合 x・y・w・h。区画の割合で直接は指定できない（目盛り1つ分ずれやすいため）。隠すのは読める文字と顔の所だけで、文字の所を少しの余白で囲む（車・看板・人の全体は囲まない）。style=mosaic（初期）は囲んだ四角の中だけを境目のはっきりした細かいモザイクにする、blur はぼかし（四角より少し広くにじむ）、fill は周りの色で塗る＝工事黒板の名前・住所の欄など。color「#RRGGBB」で塗る色も指定できる）。remove_mask：index（隠した所の番号。返事の mask_list の n）の mask だけを外す（場所がずれたとき）。develop：完成後（施工後）の写真の仕上げ（現像。preset=after、外壁が濃い色（紺・黒・濃いグレー・濃い茶）なら after_dark。写真を見て exposure（露光量 EV。-1〜1.5）・shadows（0〜1）・contrast（0〜0.5）・vibrance（0〜0.8）・noise（空の色のムラを抑える 0〜1）を変えてよい。写真全体に同じだけかかる。工事前・工事中の写真にはかけない）。develop_off：仕上げを外す。crop：切り出し（制作担当者が指示したときと、制作方針の例外のときだけ。area と aspect「4:3」）。rotate：degrees 90・180・270（時計回り）。undo：最後の直しを取り消す。reset：全部の直しを外す。毎回、元の写真から作り直すので画質は落ちない。直した後は view-photo の area=check で、全体・隠した所の前と後・区画を見て確かめる。',
 			array(
 				'type'                 => 'object',
 				'properties'           => array(
@@ -1285,7 +1291,7 @@ final class Abilities {
 	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
 
 	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
-	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。exaggeration（大げさに読める言葉）は言い切りをやめ、caution_word（制作方針の気をつける言葉）は何をしたかが分かる文にします（0.9.37）。copy_reference（参考の記事と同じ言い回し）は、この家の事実で書き直し、reference_fact（参考の記事にしかない商品名・言葉）は、資料にないなら消します（0.9.38）。many_single_photo・columns_over_photos・section_no_photo（写真の並べ方）と empty_field（見本にあって空の欄）も、報告の前に直します（0.9.39）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。exaggeration（大げさに読める言葉）は言い切りをやめ、caution_word（制作方針の気をつける言葉）は何をしたかが分かる文にします（0.9.37）。copy_reference（参考の記事と同じ言い回し）は、この家の事実で書き直し、reference_fact（参考の記事にしかない商品名・言葉）は、資料にないなら消します（0.9.38）。many_single_photo・columns_over_photos・section_no_photo（写真の並べ方）と empty_field（見本にあって空の欄）も、報告の前に直します（0.9.39）。source_reason（元の記事の理由・工程の役割・工事の目的が見当たらない）は、その工程・症状の欄にこの家の話として入れ、入れない文は理由を報告に書きます（0.9.40）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
 
 	/**
 	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。
@@ -1364,13 +1370,20 @@ final class Abilities {
 		} catch ( \Throwable $e ) {
 			$refs = array();
 		}
+		// 元の記事の理由・工程の役割・工事の目的の抜け（0.9.40）。元の記事を read-source で読んだときだけ。
+		try {
+			$src    = (string) get_post_meta( $post_id, self::META_SOURCE_URL, true );
+			$reason = '' !== $src ? DraftReview::source_reason_findings( $reading, SourceReader::cached_text( $src ) ) : array();
+		} catch ( \Throwable $e ) {
+			$reason = array();
+		}
 		// 制作方針の「気をつける言葉」（0.9.37。サイトごとに方針で決める）。
 		try {
 			$caution = DraftReview::caution_findings( $reading, Policies::caution_words( $post_type ) );
 		} catch ( \Throwable $e ) {
 			$caution = array();
 		}
-		return array_merge( $material, $head, $cross, $refs, $tail, $caution );
+		return array_merge( $material, $reason, $head, $cross, $refs, $tail, $caution );
 	}
 
 	/**
