@@ -48,6 +48,28 @@ final class PhotoStage {
 	/** 隠した所の確かめの画像の、前と後それぞれの長辺。 */
 	public const MASK_VIEW = 520;
 
+	/**
+	 * 登録の前に、写真ごとに答えてもらう物（0.9.41）。値は none（写っていない）・unreadable（元の大きさで見ても読めない・顔が分からない）・
+	 * masked:番号（隠した。mask_list の n）・kept:理由（隠さない理由）。
+	 *
+	 * 2026-12-09、区画を全部見た記録があるのに、同じ物（施工後の表札・電柱の札、ガスボンベの社名・地名）が2回続けて残った。
+	 * 方針に名前を書くだけでは効かず、文字のありそうな所を道具で探す方法も試したが、見落とした所を上位に拾えなかった（2026-12-09 の試作）。
+	 */
+	public const PRIVACY_ITEMS = array(
+		'nameplate'      => '表札・ポスト・郵便受けの名前',
+		'pole_tag'       => '電柱の札（番号・地名）',
+		'license_plate'  => '車・バイクのナンバー',
+		'signboard'      => 'ほかの会社の看板・足場の幕・のぼり（会社名・電話番号）',
+		'equipment_text' => 'ガスボンベ・メーター・設備の文字（社名・地名）',
+		'vehicle_text'   => '車体・作業車の文字（社名・電話番号）',
+		'board'          => '工事黒板の施主名・住所',
+		'face'           => '人の顔',
+		'other_text'     => 'そのほかの読める名前・住所・電話番号',
+	);
+
+	/** 登録した写真を差し替えられる時間（register-photo の replace_attachment_id。0.9.41）。 */
+	public const REPLACE_TTL = 86400;
+
 	/** 登録した写真に、どう作ったかを残す post meta。 */
 	public const META_PHOTO = '_ship_content_mcp_photo';
 
@@ -323,7 +345,7 @@ final class PhotoStage {
 		return self::locked(
 			$id,
 			static function ( string $dir, array $state ) use ( $in, $area, $original, $id ): array {
-				self::assert_open( $state );
+				self::assert_open( $state, $dir );
 				$im = $original ? self::read( $dir . '/base.jpg' ) : self::work( $dir, $state );
 				$w  = $im->getImageWidth();
 				$h  = $im->getImageHeight();
@@ -407,7 +429,7 @@ final class PhotoStage {
 		return self::locked(
 			$id,
 			static function ( string $dir, array $state ) use ( $ops, $id ): array {
-				self::assert_open( $state );
+				self::assert_open( $state, $dir );
 				$warnings = array();
 				$done     = array();
 				foreach ( $ops as $n => $op ) {
@@ -562,11 +584,20 @@ final class PhotoStage {
 		return self::locked(
 			$id,
 			static function ( string $dir, array $state ) use ( $in, $id ): array {
-				if ( (int) $state['registered'] > 0 && get_post( (int) $state['registered'] ) ) {
-					return array(
-						'data'     => UploadService::attachment_info( (int) $state['registered'] ) + array( 'idempotent_replay' => true ),
-						'warnings' => array( 'この写真はもう登録しました（同じ attachment_id を返しました）。' ),
-						'log'      => array( 'post_id' => (int) $state['registered'] ),
+				$replace = (int) ( $in['replace_attachment_id'] ?? 0 );
+				if ( (int) $state['registered'] > 0 && get_post( (int) $state['registered'] ) && $replace <= 0 ) {
+					if ( (int) ( $state['registered_version'] ?? $state['version'] ) === (int) $state['version'] ) {
+						return array(
+							'data'     => UploadService::attachment_info( (int) $state['registered'] ) + array( 'idempotent_replay' => true ),
+							'warnings' => array( 'この写真はもう登録しました（同じ attachment_id を返しました）。' ),
+							'log'      => array( 'post_id' => (int) $state['registered'] ),
+						);
+					}
+					throw new DomainError(
+						'PHOTO-002',
+						'edited after register',
+						false,
+						'この作業場所の写真は、もう attachment_id ' . (int) $state['registered'] . ' として登録しました。直した写真でその写真を差し替えるなら、replace_attachment_id=' . (int) $state['registered'] . ' を付けて呼んでください（同じ attachment_id のまま中身が替わるので、欄の値は変えなくてよい）。別の写真として登録するなら、stage-photo に同じ URL か attachment_id を渡して置き直してください'
 					);
 				}
 				$post_type = (string) ( $in['post_type'] ?? '' );
@@ -591,6 +622,10 @@ final class PhotoStage {
 							$need[] = $t['name'];
 						}
 					}
+				}
+				$privacy = array();
+				if ( array() === $need ) {
+					$privacy = self::privacy_answers( $in['privacy'] ?? null, $state );
 				}
 				if ( array() !== $need ) {
 					throw new DomainError(
@@ -625,11 +660,24 @@ final class PhotoStage {
 				$name = ( '' !== $base ? mb_substr( $base, 0, 150 ) : 'photo-' . substr( $id, 0, 8 ) ) . '.jpg';
 				require_once ABSPATH . 'wp-admin/includes/file.php';
 				$tmp = (string) wp_tempnam( $name );
+				$replaced = 0;
 				try {
 					self::write_jpeg( $im, $tmp, 90 );
 					$im->clear();
-					$stored = ( new UploadService() )->store( $tmp, $name, 'image/jpeg', $post_type, $parent, $in, (string) hash_file( 'sha256', $tmp ) );
-					$tmp    = '';
+					if ( $replace > 0 ) {
+						$replaced = self::replace_attachment( $replace, $tmp, $in );
+						$stored   = array(
+							'id'       => $replace,
+							'data'     => UploadService::attachment_info( $replace ) + array(
+								'replaced'          => true,
+								'idempotent_replay' => false,
+							),
+							'warnings' => array( 'attachment_id ' . $replace . ' の写真を、直した写真に差し替えました（同じ attachment_id のまま。欄の値は変えなくてよい）。' ),
+						);
+					} else {
+						$stored = ( new UploadService() )->store( $tmp, $name, 'image/jpeg', $post_type, $parent, $in, (string) hash_file( 'sha256', $tmp ) );
+					}
+					$tmp = '';
 				} finally {
 					if ( '' !== $tmp && file_exists( $tmp ) ) {
 						wp_delete_file( $tmp );
@@ -648,16 +696,17 @@ final class PhotoStage {
 					'cropped'              => in_array( 'crop', array_column( $state['ops'], 'op' ), true ),
 					'rotated'              => in_array( 'rotate', array_column( $state['ops'], 'op' ), true ),
 					'develop'              => PhotoTone::shown( $state['develop'] ),
+					'privacy'              => $privacy,
 					'long_side'            => $long,
 					'at'                   => gmdate( 'c' ),
 				);
-				update_post_meta( $stored['id'], self::META_PHOTO, (string) wp_json_encode( $record ) );
-				$state['registered'] = $stored['id'];
-				foreach ( array( 'base.jpg', 'work.jpg' ) as $f ) {
-					if ( is_file( $dir . '/' . $f ) ) {
-						wp_delete_file( $dir . '/' . $f );
-					}
+				if ( $replace > 0 ) {
+					$record['replaced'] = $replaced;
 				}
+				update_post_meta( $stored['id'], self::META_PHOTO, (string) wp_json_encode( $record ) );
+				$state['registered']         = $stored['id'];
+				$state['registered_version'] = (int) $state['version'];
+				// 写真は作業場所に残す（0.9.41。直して差し替えられるように。24時間で消える）。
 				self::save_state( $dir, $state );
 				return array(
 					'data'     => $stored['data'] + array( 'photo' => $record ),
@@ -669,6 +718,152 @@ final class PhotoStage {
 				);
 			}
 		);
+	}
+
+	/**
+	 * 登録の前の答え（privacy。0.9.41）を確かめて、そろえた形で返す。足りない・使えない答えがあれば PHOTO-003。
+	 *
+	 * @param mixed               $in
+	 * @param array<string,mixed> $state
+	 * @return array<string,string>
+	 * @throws DomainError
+	 */
+	private static function privacy_answers( $in, array $state ): array {
+		$ans   = is_array( $in ) ? $in : array();
+		$rects = array_column( self::mask_rects( $state ), 'n' );
+		$need  = array();
+		$bad   = array();
+		$out   = array();
+		foreach ( self::PRIVACY_ITEMS as $k => $label ) {
+			$v = trim( (string) ( $ans[ $k ] ?? '' ) );
+			if ( '' === $v ) {
+				$need[] = $k . '（' . $label . '）';
+				continue;
+			}
+			if ( 1 === preg_match( '/^(none|unreadable)$/', $v ) ) {
+				$out[ $k ] = $v;
+				continue;
+			}
+			if ( 1 === preg_match( '/^masked\s*:\s*([0-9][0-9,\s]*)$/', $v, $m ) ) {
+				$ns   = array_values( array_unique( array_map( 'intval', preg_split( '/[,\s]+/', trim( $m[1] ), -1, PREG_SPLIT_NO_EMPTY ) ?: array() ) ) );
+				$miss = array_diff( $ns, $rects );
+				if ( array() === $ns || array() !== $miss ) {
+					$bad[] = $k . '：隠した所 ' . implode( ',', $miss ) . ' がありません（edit-photo の返事の mask_list の n。今ある番号：' . ( array() === $rects ? 'なし' : implode( ',', $rects ) ) . '）';
+					continue;
+				}
+				$out[ $k ] = 'masked:' . implode( ',', $ns );
+				continue;
+			}
+			if ( 1 === preg_match( '/^kept\s*:\s*(.{4,})$/u', $v, $m ) ) {
+				$out[ $k ] = 'kept:' . mb_substr( trim( $m[1] ), 0, 100 );
+				continue;
+			}
+			$bad[] = $k . '：「' . mb_substr( $v, 0, 30 ) . '」は使えない答えです';
+		}
+		if ( array() !== $need || array() !== $bad ) {
+			throw new DomainError(
+				'PHOTO-003',
+				'privacy answers: ' . count( $need ) . ' missing, ' . count( $bad ) . ' bad',
+				false,
+				'登録の前に、写真のすみずみを見て、次の物ごとに privacy で答えてください。none＝写っていない、unreadable＝写っているが元の大きさの区画で見ても文字が読めない・顔が分からない、masked:番号＝隠した（edit-photo の返事の mask_list の n。複数は masked:1,2）、kept:理由＝隠さない理由（制作担当者が許可した・工事の材料名だけ、など）。写っているか迷う物は、view-photo の area=region で拡大して確かめてから答えます。'
+				. ( array() !== $need ? '答えていない物：' . implode( '、', $need ) . '。' : '' )
+				. ( array() !== $bad ? '直す答え：' . implode( '、', $bad ) . '。' : '' ),
+				array(
+					array(
+						'privacy_items' => self::PRIVACY_ITEMS,
+						'missing'       => array_values( array_diff( array_keys( self::PRIVACY_ITEMS ), array_keys( $out ) ) ),
+					),
+				)
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * register-photo で登録した写真を、同じ attachment_id のまま直した写真に差し替える（0.9.41）。
+	 * 同じ人が24時間以内に登録した写真で、下書き以外の投稿に使われていないものだけ（公開中の記事の写真は変えない）。
+	 *
+	 * 2026-12-09、AI が顔を隠す前の写真を先に登録し、隠した写真を別に登録して、隠す前の写真がメディアに残った。
+	 *
+	 * @param array<string,mixed> $in register-photo の入力（alt）
+	 * @return int 差し替えた回数（この写真で何回目か）
+	 * @throws DomainError
+	 */
+	private static function replace_attachment( int $att, string $tmp, array $in ): int {
+		$post = get_post( $att );
+		$rec  = $post instanceof \WP_Post ? json_decode( (string) get_post_meta( $att, self::META_PHOTO, true ), true ) : null;
+		if ( ! $post instanceof \WP_Post || 'attachment' !== $post->post_type || ! is_array( $rec ) ) {
+			throw new DomainError( 'PHOTO-005', 'replace target not registered #' . $att, false, 'replace_attachment_id ' . $att . ' は、register-photo で登録した写真ではありません（差し替えられるのは register-photo で登録した写真だけ）' );
+		}
+		if ( (int) $post->post_author !== get_current_user_id() ) {
+			throw new DomainError( 'PHOTO-005', 'replace target not mine #' . $att, false, 'replace_attachment_id ' . $att . ' は、ほかの人が登録した写真なので差し替えられません' );
+		}
+		$at = strtotime( (string) ( $rec['at'] ?? '' ) );
+		if ( false === $at || $at + self::REPLACE_TTL < time() ) {
+			throw new DomainError( 'PHOTO-005', 'replace target too old #' . $att, false, 'replace_attachment_id ' . $att . ' は、登録から24時間を過ぎたので差し替えられません。新しく登録して、欄の値を新しい attachment_id に変えてください' );
+		}
+		$used = self::used_outside_drafts( $att );
+		if ( $used > 0 ) {
+			throw new DomainError( 'PHOTO-005', 'replace target used by #' . $used, false, 'replace_attachment_id ' . $att . ' は、下書きでない投稿（' . $used . '）に使われているので差し替えられません。新しく登録して、下書きの欄の値を新しい attachment_id に変えてください' );
+		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/image.php';
+		$old_file = (string) get_attached_file( $att );
+		$dir      = dirname( $old_file );
+		if ( '' === $old_file || ! is_dir( $dir ) || ! wp_is_writable( $dir ) ) {
+			throw new DomainError( 'PHOTO-001', 'replace dir #' . $att, true, '写真の置き場所に書き込めませんでした' );
+		}
+		$base = (string) preg_replace( '/-r\d+$/', '', (string) pathinfo( $old_file, PATHINFO_FILENAME ) );
+		$n    = (int) ( $rec['replaced'] ?? 0 ) + 1;
+		$new  = $dir . '/' . wp_unique_filename( $dir, $base . '-r' . $n . '.jpg' );
+		if ( ! @copy( $tmp, $new ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			throw new DomainError( 'PHOTO-001', 'replace copy #' . $att, true, '写真を置けませんでした。もう一度試してください' );
+		}
+		@chmod( $new, 0644 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+		$old_meta = wp_get_attachment_metadata( $att );
+		$backup   = get_post_meta( $att, '_wp_attachment_backup_sizes', true );
+		wp_delete_attachment_files( $att, is_array( $old_meta ) ? $old_meta : array(), is_array( $backup ) ? $backup : array(), $old_file );
+		update_attached_file( $att, $new );
+		wp_update_post(
+			array(
+				'ID'             => $att,
+				'post_mime_type' => 'image/jpeg',
+			)
+		);
+		wp_update_attachment_metadata( $att, wp_generate_attachment_metadata( $att, $new ) );
+		update_post_meta( $att, UploadService::META_SHA256, (string) hash_file( 'sha256', $new ) );
+		if ( isset( $in['alt'] ) ) {
+			update_post_meta( $att, '_wp_attachment_image_alt', mb_substr( sanitize_text_field( (string) $in['alt'] ), 0, 300 ) );
+		}
+		return $n;
+	}
+
+	/** その写真を使っている、下書きでない投稿の ID（なければ 0）。ACF の値・アイキャッチ・本文の wp-image-ID を見る。 */
+	private static function used_outside_drafts( int $att ): int {
+		global $wpdb;
+		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_value = %s OR meta_value LIKE %s",
+				(string) $att,
+				'%' . $wpdb->esc_like( '"' . $att . '"' ) . '%'
+			)
+		);
+		$ids = array_merge(
+			(array) $ids,
+			(array) $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_content LIKE %s", '%' . $wpdb->esc_like( 'wp-image-' . $att ) . '%' )
+			)
+		);
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $pid ) {
+			$p = get_post( $pid );
+			if ( ! $p instanceof \WP_Post || $pid === $att || in_array( $p->post_type, array( 'attachment', 'revision' ), true ) ) {
+				continue;
+			}
+			if ( ! in_array( $p->post_status, array( 'draft', 'auto-draft' ), true ) ) {
+				return $pid;
+			}
+		}
+		return 0;
 	}
 
 	// ---- 作り直し ---------------------------------------------------------------------
@@ -1301,9 +1496,14 @@ final class PhotoStage {
 		}
 	}
 
-	/** @throws DomainError */
-	private static function assert_open( array $state ): void {
-		if ( (int) $state['registered'] > 0 ) {
+	/**
+	 * 登録した後も、見る・直すことはできる（0.9.41。直した写真で、登録した写真を差し替えるため）。0.9.40 までに登録した作業場所は、
+	 * 登録のときに写真を片付けたので使えない。
+	 *
+	 * @throws DomainError
+	 */
+	private static function assert_open( array $state, string $dir ): void {
+		if ( (int) $state['registered'] > 0 && ! is_file( $dir . '/base.jpg' ) ) {
 			throw new DomainError( 'PHOTO-002', 'already registered', false, 'この写真はもう登録しました（attachment_id ' . (int) $state['registered'] . '）。直すときは stage-photo に attachment_id を渡して置き直してください' );
 		}
 	}

@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.40
+Stable tag: 0.9.41
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,10 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・参考の記事・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、分類の語の追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.41 =
+* 写真の登録：register-photo に privacy（表札・電柱の札・ナンバー・看板や足場の幕・ガスボンベや設備の文字・車体の文字・工事黒板・人の顔・そのほかの名前や住所の、物ごとの答え）が要る（寄りの写真も）。登録した写真は、同じ stage_id で直して replace_attachment_id を付けると、同じ attachment_id のまま差し替えられる（自分が24時間以内に登録し、下書きにだけ使われている写真）。
+* review-draft：ご要望が空なのに元の記事に相談のきっかけ・ご希望がある（source_request）、元の記事の判断の筋がご提案内容・コンセプト説明文にない（source_judgment）、見出しと写真の並びが見本と逆（block_order）を知らせる。
 
 = 0.9.40 =
 * 写真を隠す：mask の場所は、先に view-photo の area=region で拡大して見た所（region。区画の名前と区画の中の割合でも指定できる）と、その拡大の中の割合で指定する（拡大を見ないで指定した mask・広すぎる拡大は断る）。拡大の画像の目盛りは、その拡大の中の割合。

@@ -66,7 +66,7 @@ final class Abilities {
 	public const STEPS = array(
 		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。元の記事（ほかのサイトのページ）の URL を渡されたら read-source で読む（本文の文と写真の一覧を、ページに出てくる順に返す。自分でページを開くより確か）。写真を登録する前に search-posts で、同じ元の記事から作った記事・下書きがないかを確かめる（あれば新しく作らず、制作担当者に知らせる）。次に get-acf-schema で入力欄を読む。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てと分量に合わせる（見本より大きく短くしない）。元の資料の組み立ては写さず、事実だけを使う。参考の記事（post_types[].references.count が 1 以上）があれば、書く前に get-reference-articles（work に工事の内容）で近いものを読み、欄ごとに何をどの順番で、どこまで深く書くかを参考にする（言い回しは写さず、参考の記事にしかない工程・材料・商品名・数字は使わない）。',
 		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
-		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕・ガスボンベ・車体の文字、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ 見つけた物ごとに、view-photo の area=region で、そのまわり（物の2〜4倍の広さ）を region {tile, x, y, w, h} で拡大して見て、edit-photo の mask で隠す（area は、同じ region と、拡大の画像の目盛りで読んだ割合 x・y・w・h。区画の割合では指定できない。隠すのは読める文字と顔の所だけで、車・看板・人の全体は囲まない。初期の style=mosaic は囲んだ四角の中だけを細かいモザイクにする。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所ごとに、隠す前（赤い枠）と後の拡大も返る。文字が枠からはみ出していたら remove_mask か undo で外して囲み直す）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画があると PHOTO-003 で登録しない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
+		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕・ガスボンベ・車体の文字、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ 見つけた物ごとに、view-photo の area=region で、そのまわり（物の2〜4倍の広さ）を region {tile, x, y, w, h} で拡大して見て、edit-photo の mask で隠す（area は、同じ region と、拡大の画像の目盛りで読んだ割合 x・y・w・h。区画の割合では指定できない。隠すのは読める文字と顔の所だけで、車・看板・人の全体は囲まない。初期の style=mosaic は囲んだ四角の中だけを細かいモザイクにする。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所ごとに、隠す前（赤い枠）と後の拡大も返る。文字が枠からはみ出していたら remove_mask か undo で外して囲み直す）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt と、privacy（表札・電柱の札・ナンバー・看板や足場の幕・ガスボンベや設備の文字・車体の文字・工事黒板・人の顔・そのほかの名前や住所の、物ごとの答え：none・unreadable・masked:番号・kept:理由）を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画がある・答えが足りないと PHOTO-003 で登録しない。寄りの写真も答える）。登録した後に隠し漏れに気づいたら、同じ stage_id で直して replace_attachment_id にその attachment_id を付けて登録し直すと、同じ attachment_id のまま差し替わる（別の写真を新しく登録して、古い写真を残さない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
 		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する。元の記事から作ったときは source_url に元の記事の URL を入れる）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
 		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、meta.report の項目を付けて制作担当者に報告する。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中では一覧を読み直せないアプリが多いので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（鍵は AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
@@ -128,7 +128,8 @@ final class Abilities {
 				'MEDIA-003（URL から読めない）：ページの URL ではなく写真そのものの URL か、ログインなしで開けるかを確かめる。だめなら 2 の方法で。',
 				'アップロード用 URL が使えない（404）：URL は30分・1回だけ。get-upload-url からやり直す。',
 				'つながらない・ツールが見えない：接続の問題なので、写真の前につながりを直す（制作担当者に、AI のアプリの MCP の設定でこのサイトの状態を見てもらう。手順は管理画面の「使い方（制作担当者向け）」）。',
-				'PHOTO-003（まだ見ていない所がある）：view-photo を area=check で呼んで（直した後の全体・隠した所の前と後・全部の区画）、もう一度 register-photo を呼ぶ。',
+				'PHOTO-003（まだ見ていない所がある・privacy の答えが足りない）：view-photo を area=check で呼んで（直した後の全体・隠した所の前と後・全部の区画）、privacy の物ごとに写真を見て答え、もう一度 register-photo を呼ぶ。',
+				'登録した後に隠し漏れに気づいた：同じ stage_id で edit-photo の mask をして view-photo area=check で確かめ、register-photo に replace_attachment_id（登録した attachment_id）を付けて呼ぶ（同じ attachment_id のまま差し替わる）。',
 				'PHOTO-002（作業場所が見つからない）：作業場所は24時間で消える。stage-photo からやり直す。登録済みの写真を直すときは、その attachment_id を stage-photo に渡す。',
 				'PHOTO-001（サーバーで加工できない）：このサイトでは写真の加工ができない。個人情報の写る写真は登録せず、制作担当者に知らせる。',
 				'view-photo の画像が見えない（AI のアプリが画像を受け取れない）：写真の確かめができないので、外観・工事黒板の写る写真は登録せず、制作担当者に知らせる。',
@@ -772,7 +773,7 @@ final class Abilities {
 		self::add(
 			self::REGISTER_PHOTO,
 			'作業場所の写真を登録する',
-			'Register the staged photo to the WordPress media library（作業場所の写真をメディアに登録する。写真の確かめ・加工の最後）。最後の直しの後の全体を view-photo で見ていることと、kind=exterior（建物の外観・道路・隣の家・車・電柱のどれかが写る写真）では全部の区画を見ていることを確かめてから登録する（足りなければ PHOTO-003 で、見る所を返す）。仕上げ（develop）をかけた写真は長辺 2048px にそろえ（小さければ拡大）、ほかは 2048px を超える分だけ縮める（long_side で長辺を指定もできる。大きく表示する工事前・工事中の写真を拡大するときなど）。位置情報などのメタデータは消す。返った attachment_id を ACF の画像の欄や featured_media に入れる。filename にお施主様の名前・住所を入れない（例 after-1.jpg）。' . UploadService::PUBLIC_NOTICE,
+			'Register the staged photo to the WordPress media library（作業場所の写真をメディアに登録する。写真の確かめ・加工の最後）。最後の直しの後の全体を view-photo で見ていることと、kind=exterior（建物の外観・道路・隣の家・車・電柱のどれかが写る写真）では全部の区画を見ていることを確かめてから登録する（足りなければ PHOTO-003 で、見る所を返す）。仕上げ（develop）をかけた写真は長辺 2048px にそろえ（小さければ拡大）、ほかは 2048px を超える分だけ縮める（long_side で長辺を指定もできる。大きく表示する工事前・工事中の写真を拡大するときなど）。位置情報などのメタデータは消す。privacy（物ごとの答え。表札・電柱の札・ナンバー・看板や足場の幕・ガスボンベや設備の文字・車体の文字・工事黒板・人の顔・そのほかの名前や住所）がそろっていないと登録しない（寄りの写真も）。返った attachment_id を ACF の画像の欄や featured_media に入れる。登録した写真を直したときは、同じ stage_id で直してから replace_attachment_id を付けて呼ぶと、同じ attachment_id のまま差し替わる。filename にお施主様の名前・住所を入れない（例 after-1.jpg）。' . UploadService::PUBLIC_NOTICE,
 			array(
 				'type'                 => 'object',
 				'properties'           => array(
@@ -807,8 +808,27 @@ final class Abilities {
 						'minimum' => 400,
 						'maximum' => 2048,
 					),
+					'privacy'           => array(
+						'type'                 => 'object',
+						'description'          => '登録の前の答え（0.9.41。寄りの写真も）。写真のすみずみを見て、物ごとに答える：none（写っていない）・unreadable（写っているが、元の大きさの区画で見ても文字が読めない・顔が分からない）・masked:番号（隠した。edit-photo の返事の mask_list の n。複数は masked:1,2）・kept:理由（隠さない理由。制作担当者が許可した、など）。迷う物は view-photo の area=region で拡大して確かめてから答える。',
+						'properties'           => array_map(
+							static fn( string $label ) => array(
+								'type'        => 'string',
+								'maxLength'   => 120,
+								'description' => $label,
+							),
+							PhotoStage::PRIVACY_ITEMS
+						),
+						'required'             => array_keys( PhotoStage::PRIVACY_ITEMS ),
+						'additionalProperties' => false,
+					),
+					'replace_attachment_id' => array(
+						'type'        => 'integer',
+						'minimum'     => 1,
+						'description' => '任意（0.9.41）。register-photo で登録した写真を、直したこの写真で差し替える（同じ attachment_id のまま中身が替わる）。登録した後に隠し漏れに気づいたときなど。自分が24時間以内に登録し、下書きにだけ使われている写真に限る。',
+					),
 				),
-				'required'             => array( 'stage_id', 'post_type', 'kind' ),
+				'required'             => array( 'stage_id', 'post_type', 'kind', 'privacy' ),
 				'additionalProperties' => false,
 			),
 			array( self::class, 'register_photo' ),
@@ -1291,7 +1311,7 @@ final class Abilities {
 	public const NEXT_AFTER_SAVE = '保存できました。報告の前に review-draft（post_type・post_id）を呼び、返った reading で記事を頭から通して読み、findings と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ照らしてください。warnings も見ます。写真・ブロックの並びは get-post（data.view）で確かめます。直す所は、その欄を通して書き直して update-draft で保存し、もう一度 review-draft で確かめてから報告します。';
 
 	/** review-draft の返事に付ける、次にすること（0.9.25）。 */
-	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。exaggeration（大げさに読める言葉）は言い切りをやめ、caution_word（制作方針の気をつける言葉）は何をしたかが分かる文にします（0.9.37）。copy_reference（参考の記事と同じ言い回し）は、この家の事実で書き直し、reference_fact（参考の記事にしかない商品名・言葉）は、資料にないなら消します（0.9.38）。many_single_photo・columns_over_photos・section_no_photo（写真の並べ方）と empty_field（見本にあって空の欄）も、報告の前に直します（0.9.39）。source_reason（元の記事の理由・工程の役割・工事の目的が見当たらない）は、その工程・症状の欄にこの家の話として入れ、入れない文は理由を報告に書きます（0.9.40）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
+	public const NEXT_AFTER_REVIEW = '記事を頭から通して読み、findings と checklist を照らしてください。まず reading の長い欄ごとに、checklist にある欄の役割と照らして「この欄にしかない話」だけになっているかを確かめます（同じ話・同じ評価の言葉が2つ以上の欄にあれば、役割に合う1つの欄に残します）。直す所は、その欄を通して書き直します（1文だけの差し替えで済ませない。言い回しを言い換えるだけでも済ませない）。直したら update-draft で保存し、もう一度 review-draft で確かめ、phrase_spread・word_overuse・off_role が残っていれば理由を報告に書きます。copy_exemplar・same_as_other・shared_opening は、見本の記事・同じ投稿タイプのほかの記事と比べた結果です（0.9.28）。no_photo・photo_unchecked・source_photo_unused（写真）と thin_text（見本より大きく短い欄）は、報告の前に必ず直します（0.9.36）。exaggeration（大げさに読める言葉）は言い切りをやめ、caution_word（制作方針の気をつける言葉）は何をしたかが分かる文にします（0.9.37）。copy_reference（参考の記事と同じ言い回し）は、この家の事実で書き直し、reference_fact（参考の記事にしかない商品名・言葉）は、資料にないなら消します（0.9.38）。many_single_photo・columns_over_photos・section_no_photo（写真の並べ方）と empty_field（見本にあって空の欄）も、報告の前に直します（0.9.39）。source_reason（元の記事の理由・工程の役割・工事の目的が見当たらない）は、その工程・症状の欄にこの家の話として入れ、入れない文は理由を報告に書きます（0.9.40）。source_request（ご要望が空なのに、元の記事に相談のきっかけ・ご希望がある）は、それをご要望の欄にお客様の立場で書き、source_judgment（元の記事の判断の筋がご提案内容にない）は、ご提案内容になぜその工法・範囲・材料にしたかとして入れ、block_order（見出しと写真の並びが見本と逆）は見本の並びに直します（0.9.41）。見本からは組み立てだけを見て、言い回し・書き出しはこの家の事実で書きます（工程・材料の事実が同じなら同じ言葉でよい）。';
 
 	/**
 	 * 下書きを頭から通して読み、日本語の気になる所を返す（review-draft。0.9.25。読むだけ）。
@@ -1373,7 +1393,13 @@ final class Abilities {
 		// 元の記事の理由・工程の役割・工事の目的の抜け（0.9.40）。元の記事を read-source で読んだときだけ。
 		try {
 			$src    = (string) get_post_meta( $post_id, self::META_SOURCE_URL, true );
-			$reason = '' !== $src ? DraftReview::source_reason_findings( $reading, SourceReader::cached_text( $src ) ) : array();
+			$stext  = '' !== $src ? SourceReader::cached_text( $src ) : null;
+			// ご要望のきっかけ・ご提案の判断の筋（0.9.41）も、元の記事と照らす。
+			$reason = null !== $stext ? array_merge(
+				DraftReview::source_reason_findings( $reading, $stext ),
+				DraftReview::source_request_findings( $reading, $stext ),
+				DraftReview::source_judgment_findings( $reading, $stext )
+			) : array();
 		} catch ( \Throwable $e ) {
 			$reason = array();
 		}
@@ -1491,7 +1517,10 @@ final class Abilities {
 		$p   = Policies::get();
 		$ex  = self::exemplar_ids( $post_type, $post_id, (string) ( $p['types'][ $post_type ]['text'] ?? '' ) );
 		if ( array() !== $ex ) {
-			$exr  = self::reading_of( PostReader::get( $post_type, $ex[0] )['data'] );
+			$exd  = PostReader::get( $post_type, $ex[0] )['data'];
+			$exr  = self::reading_of( $exd );
+			// 見出しと写真の並びが見本と逆（0.9.41）。
+			$out  = array_merge( $out, DraftReview::block_order_findings( (array) ( $data['view'] ?? array() ), (array) ( $exd['view'] ?? array() ) ) );
 			$mine = self::section_lengths( $reading );
 			$base = self::section_lengths( $exr );
 			$out  = array_merge( $out, DraftReview::empty_field_findings( $mine, $base ) );

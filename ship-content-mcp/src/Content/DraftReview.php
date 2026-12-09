@@ -62,7 +62,7 @@ final class DraftReview {
 	public const CROSS_KIND_MAX = 5;
 
 	/** 指摘の種類（この順で返す。記事全体の話が先、欄ごとの話は記事の順）。 */
-	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'source_reason', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field', 'exaggeration', 'caution_word' );
+	public const KINDS = array( 'same_content', 'restate', 'phrase_spread', 'word_overuse', 'hedge_many', 'stock_phrase', 'copy_exemplar', 'same_as_other', 'shared_opening', 'copy_reference', 'reference_fact', 'source_reason', 'source_judgment', 'source_request', 'block_order', 'off_role', 'mismatch', 'hedge_double', 'line_per_sentence', 'word_repeat', 'long_sentence', 'no_chain', 'no_photo', 'photo_unchecked', 'source_photo_unused', 'thin_text', 'many_single_photo', 'columns_over_photos', 'section_no_photo', 'empty_field', 'exaggeration', 'caution_word' );
 
 	/**
 	 * 使いすぎの言葉（0.9.26）。AI が欄ごとに同じ評価・同じ動詞をくり返し、通して読むとくどくなるもの。[ 見出し, 正規表現, 回数 ]。
@@ -1156,6 +1156,258 @@ final class DraftReview {
 		return $out;
 	}
 
+	/** 判断の文の目印（なぜその工法・範囲にしたか・何を活かしたか。0.9.41）。 */
+	private const JUDGE_RE = '/採用|選択|選び|選ん|使い分|ではなく|活か|にせず|せずに|ことにし|バランス|ぎりぎり|遅ければ|間に合/u';
+	/** 一般の助言の文の終わり（判断の文として数えない）。 */
+	private const GENERAL_END_RE = '/(必要があります|重要です|大切です|欠かせません|になります|できます)。?$/u';
+	/** 相談のきっかけ・ご希望の文の目印（0.9.41。「ご相談ください」のような呼びかけは入れない）。 */
+	private const REQUEST_RE = '/ご相談をいただ|ご相談いただきまし|ご相談を受け|ご依頼をいただ|ご依頼いただきまし|ご希望|ご要望|希望は|希望され|たいとのご|たいとのこと/u';
+
+	/**
+	 * 元の記事の判断（なぜその工法・範囲にしたか・何を活かしたか）が、ご提案内容・コンセプト説明文にあるか（0.9.41）。
+	 *
+	 * 2026-12-09、施工中に元の記事の理由が入るようになった後も、伏せた読み手は「施工中以外の欄が同じ工事の一覧をくり返すだけで、
+	 * なぜ面ごとに塗装と板金を分けたのかが書かれていない」とした。元の記事の判断の文（導入・ご提案・施工前・施工中・施工後のどこにあっても）
+	 * の言葉の半分以上が、ご提案内容かコンセプト説明文の近い2文に出ていなければ知らせる。元の記事にご提案の節があれば、その節の文は全部見る。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function source_judgment_findings( array $reading, ?string $source ): array {
+		if ( null === $source || '' === trim( $source ) ) {
+			return array();
+		}
+		$windows = array();
+		$where   = '';
+		foreach ( $reading as $r ) {
+			if ( 1 !== preg_match( '/提案|コンセプト説明/u', $r['where'] ) ) {
+				continue;
+			}
+			if ( '' === $where && 1 === preg_match( '/提案/u', $r['where'] ) ) {
+				$where = $r['where'];
+			}
+			$ss = self::sentences( $r['text'] );
+			$n  = count( $ss );
+			for ( $i = 0; $i < $n; $i++ ) {
+				$windows[] = self::reason_norm( $ss[ $i ] . ( $i + 1 < $n ? $ss[ $i + 1 ] : '' ) );
+			}
+		}
+		$missing = array();
+		$seen    = array();
+		foreach ( self::source_sections( $source ) as $u ) {
+			if ( ! in_array( $u['section'], array( 'lead', 'proposal', 'before', 'during', 'after' ), true ) ) {
+				continue;
+			}
+			$s = $u['text'];
+			if ( 1 === preg_match( self::REQUEST_RE, $s ) || isset( $seen[ $s ] ) ) {
+				continue;
+			}
+			if ( 'proposal' !== $u['section'] && ( 1 !== preg_match( self::JUDGE_RE, $s ) || 1 === preg_match( self::GENERAL_END_RE, $s ) ) ) {
+				continue;
+			}
+			$seen[ $s ] = true;
+			$tokens     = self::reason_tokens( $s );
+			if ( count( $tokens ) < 2 ) {
+				continue;
+			}
+			$best = 0.0;
+			foreach ( $windows as $w ) {
+				$hit = 0;
+				foreach ( $tokens as $tk ) {
+					if ( self::token_in( $tk, $w ) ) {
+						++$hit;
+					}
+				}
+				$best = max( $best, $hit / count( $tokens ) );
+				if ( $best >= self::REASON_COVER ) {
+					break;
+				}
+			}
+			if ( $best < self::REASON_COVER ) {
+				$missing[] = '「' . self::cut( $s, 70 ) . '」';
+			}
+		}
+		if ( array() === $missing ) {
+			return array();
+		}
+		$more = count( $missing ) > self::REASON_LIST ? '（ほか ' . ( count( $missing ) - self::REASON_LIST ) . ' 文）' : '';
+		return array(
+			array(
+				'where'   => '' !== $where ? $where : 'ご提案内容',
+				'kind'    => 'source_judgment',
+				'message' => '元の記事にある判断（なぜその工法・範囲・材料にしたか、何を活かしたか）が、ご提案内容・コンセプト説明文に見当たりません（' . count( $missing ) . ' 文）：' . implode( '、', array_slice( $missing, 0, self::REASON_LIST ) ) . $more . '。ご提案内容に、この家の判断の筋として入れてください（工事の一覧をくり返すのではなく、なぜその分け方・材料にしたかを書く。言葉は活かしてよく、文の形はこの記事に合わせる）。別の言い方で書けているなら、そのままでかまいません。',
+				'excerpt' => '',
+			),
+		);
+	}
+
+	/**
+	 * ご要望が空なのに、元の記事に相談のきっかけ・ご希望がある（0.9.41）。
+	 *
+	 * 2026-12-09、制作方針に「資料にご要望がないときは作らずに空にする」と書いたら、元の記事に「経年劣化による不安からご相談を
+	 * いただきました」があるのに、AI がご要望を空にした。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function source_request_findings( array $reading, ?string $source ): array {
+		if ( null === $source || '' === trim( $source ) ) {
+			return array();
+		}
+		foreach ( $reading as $r ) {
+			if ( 1 === preg_match( '/要望/u', $r['where'] ) && '' !== trim( $r['text'] ) ) {
+				return array();
+			}
+		}
+		$found = array();
+		foreach ( self::source_sections( $source ) as $u ) {
+			if ( 'request' === $u['section'] || ( in_array( $u['section'], array( 'lead', 'proposal', 'before' ), true ) && 1 === preg_match( self::REQUEST_RE, $u['text'] ) ) ) {
+				foreach ( array_keys( $found ) as $k ) {
+					if ( false !== mb_strpos( (string) $k, $u['text'] ) || false !== mb_strpos( $u['text'], (string) $k ) ) {
+						continue 2;
+					}
+				}
+				$found[ $u['text'] ] = '「' . self::cut( $u['text'], 70 ) . '」';
+			}
+		}
+		if ( array() === $found ) {
+			return array();
+		}
+		return array(
+			array(
+				'where'   => 'お客様からのご要望',
+				'kind'    => 'source_request',
+				'message' => 'ご要望の欄が空ですが、元の記事に相談のきっかけ・ご希望があります：' . implode( '、', array_slice( array_values( $found ), 0, 3 ) ) . '。これをご要望の欄に、お客様の立場の文で書いてください（元の記事にある事実だけで、気持ちや希望の言葉を足さない）。',
+				'excerpt' => '',
+			),
+		);
+	}
+
+	/**
+	 * 元の記事の文を、節ごとの文に分ける（0.9.41）。節：lead（タイトルの後、最初の節の前）・request（ご要望）・proposal（ご提案）・
+	 * before・during・after・other（概要の表・お客様の声・スタッフ・監修者など）。「[写真 n]」の行と、節の中の「### 【〜方へ】」の呼びかけは読まない。
+	 *
+	 * @return list<array{section:string,text:string}>
+	 */
+	public static function source_sections( string $source ): array {
+		$out = array();
+		$sec = 'lead';
+		foreach ( preg_split( '/\R/u', $source ) ?: array() as $line ) {
+			$line = trim( $line );
+			if ( '' === $line || preg_match( '/^\[写真 \d+\]/u', $line ) || preg_match( '/^タイトル[：:]/u', $line ) ) {
+				continue;
+			}
+			if ( preg_match( '/^(#{1,3})\s*(.+)$/u', $line, $m ) ) {
+				$head = trim( $m[2] );
+				if ( preg_match( '/要望/u', $head ) ) {
+					$sec = 'request';
+				} elseif ( preg_match( '/提案/u', $head ) ) {
+					$sec = 'proposal';
+				} elseif ( preg_match( '/施工前|工事前|ビフォー|before/iu', $head ) ) {
+					$sec = 'before';
+				} elseif ( preg_match( '/施工中|工事中|施工の様子|工程|作業の様子/u', $head ) ) {
+					$sec = 'during';
+				} elseif ( preg_match( '/施工後|工事後|完成|アフター|after/iu', $head ) ) {
+					$sec = 'after';
+				} elseif ( preg_match( '/お客様|声|スタッフ|監修|概要|施工概要|工事の概要|プロフィール/u', $head ) ) {
+					$sec = 'other';
+				}
+				// それ以外の見出し（タイトル・リード・呼びかけ）は節を変えない。
+				continue;
+			}
+			if ( 'other' === $sec || preg_match( '/^\S{1,12}\s*[｜|]\s*\S/u', $line ) ) {
+				continue;
+			}
+			$line = (string) preg_replace( '/^【[^】]*】\s*/u', '', $line );
+			foreach ( self::sentences( $line ) as $s ) {
+				$out[] = array(
+					'section' => $sec,
+					'text'    => $s,
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 写真と見出しの並びが、見本と逆（0.9.41）。見本の同じ段階（施工中など）が「見出し → 写真 → 文」なのに、下書きは見出しより先に写真がある。
+	 *
+	 * 2026-12-09、ある下書きの施工中が「写真 → サブタイトル+テキスト」の並びになり、見出しが写真の下に出た。
+	 *
+	 * @param array<string,mixed> $mine 下書きの view
+	 * @param array<string,mixed> $base 見本の view
+	 * @return list<array{where:string,kind:string,message:string,excerpt:string}>
+	 */
+	public static function block_order_findings( array $mine, array $base ): array {
+		$a   = array();
+		$b   = array();
+		self::block_lists( $mine, array(), $a );
+		self::block_lists( $base, array(), $b );
+		$out = array();
+		foreach ( $a as $path => $list ) {
+			if ( ! isset( $b[ $path ] ) ) {
+				continue;
+			}
+			$hb = self::first_of( $b[ $path ], 'heading' );
+			$pb = self::first_of( $b[ $path ], 'photo' );
+			$ha = self::first_of( $list, 'heading' );
+			$pa = self::first_of( $list, 'photo' );
+			if ( null === $hb || null === $pb || $hb > $pb || null === $pa ) {
+				continue;
+			}
+			if ( null === $ha || $pa < $ha ) {
+				$fmt   = (string) ( $b[ $path ][ $hb ]['表示形式'] ?? '' );
+				$out[] = array(
+					'where'   => $path,
+					'kind'    => 'block_order',
+					'message' => '見本のこの段階は「見出し' . ( '' !== $fmt ? '（' . $fmt . '）' : '' ) . ' → 写真のまとまり → 文」の順ですが、この下書きは見出しより先に写真があります（画面では見出しが写真の下に出ます）。見本の view と同じ並び・表示形式にしてください。',
+					'excerpt' => '',
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * view の中のブロックの一覧（「ブロック」を持つ行の list）を、道のり（「フォーマット › … › 施工中セクション」）ごとに集める。
+	 *
+	 * @param mixed                            $v
+	 * @param list<string>                     $path
+	 * @param array<string,list<array>>        $out
+	 */
+	private static function block_lists( $v, array $path, array &$out ): void {
+		if ( ! is_array( $v ) ) {
+			return;
+		}
+		if ( array_is_list( $v ) ) {
+			if ( self::is_block_list( $v ) && array() !== $path && ! isset( $out[ implode( ' › ', $path ) ] ) ) {
+				$out[ implode( ' › ', $path ) ] = $v;
+			}
+			foreach ( $v as $item ) {
+				self::block_lists( $item, $path, $out );
+			}
+			return;
+		}
+		foreach ( $v as $k => $item ) {
+			if ( 'ブロック' !== (string) $k ) {
+				self::block_lists( $item, array_merge( $path, array( (string) $k ) ), $out );
+			}
+		}
+	}
+
+	/** 一覧の中で最初の見出し（サブタイトルに文がある）か、最初の写真のまとまりの位置。 */
+	private static function first_of( array $list, string $what ): ?int {
+		foreach ( $list as $i => $blk ) {
+			if ( 'photo' === $what && self::count_images( $blk ) > 0 ) {
+				return (int) $i;
+			}
+			if ( 'heading' === $what && is_array( $blk ) && '' !== trim( (string) ( $blk['サブタイトル'] ?? '' ) ) ) {
+				return (int) $i;
+			}
+		}
+		return null;
+	}
+
 	/**
 	 * 元の記事の文から、理由の文を取り出す。read-source の文（「## 見出し」「【ラベル】本文」「[写真 n] …」の形）を読む。
 	 *
@@ -1228,7 +1480,8 @@ final class DraftReview {
 	 * @return list<string>
 	 */
 	private static function reason_tokens( string $s ): array {
-		$s = self::reason_norm( $s );
+		// 句読点・記号は切れ目にする（PCRE の \p{Han} は「、」も含むため。0.9.41）。
+		$s = (string) preg_replace( '/[\p{P}\p{S}]/u', ' ', self::reason_norm( $s ) );
 		preg_match_all( '/[\p{Han}\x{30A0}-\x{30FF}ー]{2,}/u', $s, $m );
 		$out = array();
 		foreach ( $m[0] as $tk ) {

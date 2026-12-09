@@ -269,5 +269,31 @@ $full = array(
 t( '元の記事の理由：言い方が違っても入っていれば出ない（侵入・浸入をそろえる）', array() === R::source_reason_findings( $full, $src ), json_encode( R::source_reason_findings( $full, $src ), JSON_UNESCAPED_UNICODE ) );
 t( '元の記事の理由：元の記事の文がなければ出ない', array() === R::source_reason_findings( $thin, null ) && array() === R::source_reason_findings( $thin, "メモだけ\n外壁を塗りました。" ) && in_array( 'source_reason', R::KINDS, true ) );
 
+// ---- 0.9.41：ご要望のきっかけ・ご提案の判断の筋・見出しと写真の並び（架空の元の記事） ----
+$src2 = "## 【見本町】外壁塗装・板金工事｜見本の家\n\n### 見本の家の外壁を改修\n\n見本町のお客様から、外壁の色あせによる不安からご相談をいただきました。\n\n外壁の状態を考慮し、北面には塗装、南面には板金を採用しました。\n\n## 工事の概要\n\n施工箇所 ｜ 外壁\n\n## 施工前の様子\n\n【剥がれ】すべてを塗装で対応するのではなく、面ごとに工法を選ぶことが必要でした。\n\n下地の状態を確かめることが重要です。\n\n## 施工後の様子\n\n既存の外壁を活かし、全面板金にせず改修できました。\n\n## お客様の声\n\n板金を選んで正解でした。\n\n## 担当したスタッフより\n\nお気軽にご相談ください。\n";
+$rd = array(
+	array( 'where' => 'コンセプト説明文', 'text' => '外壁を改修しました。' ),
+	array( 'where' => 'ご提案内容', 'text' => '北面は塗装、南面は板金で改修します。' ),
+);
+$f = R::source_request_findings( $rd, $src2 );
+t( 'ご要望：空で、元の記事に相談のきっかけ → source_request（呼びかけの「ご相談ください」は拾わない）', array( 'source_request' ) === $kinds( $f ) && str_contains( $f[0]['message'], '不安からご相談' ) && ! str_contains( $f[0]['message'], 'お気軽' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+t( 'ご要望：欄に文があれば出ない', array() === R::source_request_findings( array_merge( $rd, array( array( 'where' => 'お客様からのご要望', 'text' => '色あせが気になっていました。' ) ) ), $src2 ) );
+$f = R::source_judgment_findings( $rd, $src2 );
+t( 'ご提案：工事の一覧だけなら、元の記事の判断の文が source_judgment（工事の言葉が重なる文は入っているとみる）', array( 'source_judgment' ) === $kinds( $f ) && 'ご提案内容' === $f[0]['where'] && str_contains( $f[0]['message'], '（1 文）' ) && str_contains( $f[0]['message'], 'ではなく' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+$f = R::source_judgment_findings( array( array( 'where' => 'ご提案内容', 'text' => '外壁を直しました。' ) ), $src2 );
+t( 'ご提案：一般の助言・お客様の声・相談の文は数えない', array( 'source_judgment' ) === $kinds( $f ) && str_contains( $f[0]['message'], '（3 文）' ) && str_contains( $f[0]['message'], '全面板金にせず' ) && ! str_contains( $f[0]['message'], '重要です' ) && ! str_contains( $f[0]['message'], '正解' ) && ! str_contains( $f[0]['message'], 'ご相談' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+$rd2 = array( array( 'where' => 'ご提案内容', 'text' => '外壁の状態を見て、すべてを塗装にするのではなく面ごとに工法を選ぶことにし、北面は塗装、南面は板金を採用しました。既存の外壁を活かし、全面板金にせずに改修する考え方です。' ) );
+t( 'ご提案：判断の筋が書けていれば出ない', array() === R::source_judgment_findings( $rd2, $src2 ), json_encode( R::source_judgment_findings( $rd2, $src2 ), JSON_UNESCAPED_UNICODE ) );
+$hd = static fn( $s ) => array( 'ブロック' => '施工中サブタイトル/テキスト（x）', '表示形式' => 'サブタイトル（02）', 'サブタイトル' => $s );
+$ht = static fn( $s ) => array( 'ブロック' => '施工中サブタイトル/テキスト（x）', '表示形式' => 'サブタイトル+テキスト（01）', 'サブタイトル' => $s, 'テキスト' => '文。' );
+$tx = static fn() => array( 'ブロック' => '施工中サブタイトル/テキスト（x）', '表示形式' => 'テキスト（03）', 'テキスト' => '文。' );
+$un = static fn() => array( 'ブロック' => '施工中メインユニット（x）', 'ユニット' => array( array( '画像' => '#1（横800×縦600）' ) ) );
+$bv = static fn( $list ) => array( 'フォーマット' => array( array( 'ブロック' => 'f', '施工前/施工中/施工後' => array( '施工中セクション' => $list ) ) ) );
+$base = $bv( array( $hd( '洗浄' ), $un(), $tx(), $hd( '塗装' ), $un(), $tx() ) );
+$f = R::block_order_findings( $bv( array( $un(), $ht( '洗浄' ), $un(), $ht( '塗装' ) ) ), $base );
+t( '並び：見本は見出し→写真なのに、写真が先 → block_order', array( 'block_order' ) === $kinds( $f ) && str_ends_with( $f[0]['where'], '施工中セクション' ) && str_contains( $f[0]['message'], 'サブタイトル（02）' ), json_encode( $f, JSON_UNESCAPED_UNICODE ) );
+t( '並び：見本と同じなら出ない', array() === R::block_order_findings( $bv( array( $hd( '洗浄' ), $un(), $tx() ) ), $base ) );
+t( '種類の一覧に 0.9.41 の3つ', array() === array_diff( array( 'source_judgment', 'source_request', 'block_order' ), R::KINDS ) );
+
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

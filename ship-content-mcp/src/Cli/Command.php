@@ -892,6 +892,39 @@ final class Command {
 			json_encode( $t_mr ) . ' ' . implode( ' / ', $t_er )
 		);
 
+		// --- 登録の前の答え（0.9.41） ---
+		$t_pa = new \ReflectionMethod( PhotoStage::class, 'privacy_answers' );
+		$t_pa->setAccessible( true );
+		$t_ps = array(
+			'geom' => array( 'w' => 1600, 'h' => 1200 ),
+			'base' => array( 'w' => 1600, 'h' => 1200 ),
+			'ops'  => array(
+				array( 'op' => 'mask', 'style' => 'mosaic', 'color' => '', 'x' => 10, 'y' => 10, 'w' => 40, 'h' => 20 ),
+				array( 'op' => 'mask', 'style' => 'mosaic', 'color' => '', 'x' => 100, 'y' => 10, 'w' => 40, 'h' => 20 ),
+			),
+		);
+		$t_full = array_fill_keys( array_keys( PhotoStage::PRIVACY_ITEMS ), 'none' );
+		$t_pok  = $t_pa->invoke( null, array_merge( $t_full, array( 'nameplate' => 'masked: 1, 2', 'face' => 'unreadable', 'board' => 'kept:制作担当者が許可した' ) ), $t_ps );
+		$t_pe   = array();
+		foreach ( array(
+			array( 'nameplate' => 'none' ),
+			array_merge( $t_full, array( 'pole_tag' => 'masked:3' ) ),
+			array_merge( $t_full, array( 'face' => 'ok' ) ),
+		) as $t_bad ) {
+			try {
+				$t_pa->invoke( null, $t_bad, $t_ps );
+				$t_pe[] = 'ok';
+			} catch ( DomainError $e ) {
+				$t_pe[] = $e->admin_detail();
+			}
+		}
+		$this->check(
+			'T83 写真の登録の前に、物ごとの答え（none・unreadable・masked:番号・kept:理由）を確かめる（0.9.41）',
+			'masked:1,2' === ( $t_pok['nameplate'] ?? '' ) && 'unreadable' === ( $t_pok['face'] ?? '' ) && 'kept:制作担当者が許可した' === ( $t_pok['board'] ?? '' )
+				&& array( 'privacy answers: ' . ( count( PhotoStage::PRIVACY_ITEMS ) - 1 ) . ' missing, 0 bad', 'privacy answers: 0 missing, 1 bad', 'privacy answers: 0 missing, 1 bad' ) === $t_pe,
+			json_encode( $t_pok, JSON_UNESCAPED_UNICODE ) . ' ' . implode( ' / ', $t_pe )
+		);
+
 		// --- IP ---		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 
