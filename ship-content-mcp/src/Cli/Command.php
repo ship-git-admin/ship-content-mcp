@@ -883,7 +883,7 @@ final class Command {
 				$t_ma->invoke( null, $t_bad, $t_st, $t_gr, 0 );
 				$t_er[] = 'ok';
 			} catch ( DomainError $e ) {
-				$t_er[] = $e->getMessage();
+				$t_er[] = $e->admin_detail();
 			}
 		}
 		$this->check(
