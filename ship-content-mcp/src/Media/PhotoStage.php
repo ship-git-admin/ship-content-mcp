@@ -822,7 +822,14 @@ final class PhotoStage {
 		@chmod( $new, 0644 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod
 		$old_meta = wp_get_attachment_metadata( $att );
 		$backup   = get_post_meta( $att, '_wp_attachment_backup_sizes', true );
+		$siblings = self::format_copies( $old_file, is_array( $old_meta ) ? $old_meta : array() );
 		wp_delete_attachment_files( $att, is_array( $old_meta ) ? $old_meta : array(), is_array( $backup ) ? $backup : array(), $old_file );
+		// サイトの仕組み（WebP の自動配信など）が作った写し（….webp・….jpg.webp）も消す。隠す前の写真が URL で見られるまま残らないように。
+		foreach ( $siblings as $f ) {
+			if ( is_file( $f ) ) {
+				wp_delete_file( $f );
+			}
+		}
 		update_attached_file( $att, $new );
 		wp_update_post(
 			array(
@@ -836,6 +843,33 @@ final class PhotoStage {
 			update_post_meta( $att, '_wp_attachment_image_alt', mb_substr( sanitize_text_field( (string) $in['alt'] ), 0, 300 ) );
 		}
 		return $n;
+	}
+
+	/**
+	 * 写真のファイル（元・縮小版・original_image）ごとの、別の形式の写し（拡張子を webp・avif に替えたもの、後ろに .webp を足したもの）。
+	 *
+	 * @param array<string,mixed> $meta
+	 * @return list<string>
+	 */
+	private static function format_copies( string $file, array $meta ): array {
+		$dir   = dirname( $file );
+		$files = array( $file );
+		foreach ( (array) ( $meta['sizes'] ?? array() ) as $s ) {
+			if ( is_array( $s ) && '' !== (string) ( $s['file'] ?? '' ) ) {
+				$files[] = $dir . '/' . basename( (string) $s['file'] );
+			}
+		}
+		if ( '' !== (string) ( $meta['original_image'] ?? '' ) ) {
+			$files[] = $dir . '/' . basename( (string) $meta['original_image'] );
+		}
+		$out = array();
+		foreach ( $files as $f ) {
+			$stem  = $dir . '/' . pathinfo( $f, PATHINFO_FILENAME );
+			$out[] = $stem . '.webp';
+			$out[] = $stem . '.avif';
+			$out[] = $f . '.webp';
+		}
+		return array_values( array_unique( $out ) );
 	}
 
 	/** その写真を使っている、下書きでない投稿の ID（なければ 0）。ACF の値・アイキャッチ・本文の wp-image-ID を見る。 */
