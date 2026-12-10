@@ -30,6 +30,11 @@ final class PhotoStage {
 	public const VIEW_ALL_MAX = 1280;
 	public const REGION_MAX   = 1024;
 	public const FINAL_MAX    = 2048;
+
+	/** 元の写真の長辺がこれより小さいときは、登録のときに拡大する（0.9.42）。 */
+	public const UPSCALE_MIN = 1600;
+	/** 拡大は元の何倍まで（0.9.42）。 */
+	public const UPSCALE_FACTOR = 4;
 	public const MAX_STAGES   = 80;
 	public const MAX_OPS      = 80;
 	public const MASK_MAX     = 0.25;
@@ -643,18 +648,23 @@ final class PhotoStage {
 				}
 				$im   = self::render( $dir, $state );
 				$cur  = max( $im->getImageWidth(), $im->getImageHeight() );
-				$long = (int) ( $in['long_side'] ?? 0 );
-				if ( $long <= 0 ) {
-					$long = null !== $state['develop'] ? self::FINAL_MAX : min( $cur, self::FINAL_MAX );
-				}
-				$long = max( 400, min( self::FINAL_MAX, $long ) );
+				$fin  = self::final_long( $cur, null !== $state['develop'], (int) ( $in['long_side'] ?? 0 ), false !== ( $in['upscale'] ?? true ) );
+				$long = $fin['long'];
 				$up   = $long > $cur;
 				if ( $long !== $cur ) {
+					if ( $fin['auto'] ) {
+						// 小さい写真の JPEG のブロックのむらを、拡大で目立たせないように、先にならす（境目は残る）。
+						$im->despeckleImage();
+					}
 					[ $tw, $th ] = PhotoGeometry::fit_long( $im->getImageWidth(), $im->getImageHeight(), $long );
 					$im->resizeImage( $tw, $th, \Imagick::FILTER_LANCZOS, 1 );
 				}
 				if ( $up || null !== $state['develop'] ) {
-					self::sharpen( $im, $up ? 0.7 : 0.45 );
+					self::sharpen( $im, $up ? ( $long > 2 * $cur ? 0.85 : 0.7 ) : 0.45 );
+				}
+				$warn_up = array();
+				if ( $fin['auto'] ) {
+					$warn_up[] = '元の写真が小さい（長辺 ' . $cur . 'px）ので、長辺 ' . $long . 'px に拡大して登録しました（Lanczos とシャープ。0.9.42）。元の大きさのまま登録するなら upscale=false を付けて呼び直してください（同じ stage_id で、replace_attachment_id を付ける）。';
 				}
 				$base = sanitize_file_name( (string) pathinfo( (string) ( $in['filename'] ?? '' ), PATHINFO_FILENAME ) );
 				$name = ( '' !== $base ? mb_substr( $base, 0, 150 ) : 'photo-' . substr( $id, 0, 8 ) ) . '.jpg';
@@ -698,6 +708,7 @@ final class PhotoStage {
 					'develop'              => PhotoTone::shown( $state['develop'] ),
 					'privacy'              => $privacy,
 					'long_side'            => $long,
+					'upscaled_from'        => $up ? $cur : 0,
 					'at'                   => gmdate( 'c' ),
 				);
 				if ( $replace > 0 ) {
@@ -710,7 +721,7 @@ final class PhotoStage {
 				self::save_state( $dir, $state );
 				return array(
 					'data'     => $stored['data'] + array( 'photo' => $record ),
-					'warnings' => $stored['warnings'],
+					'warnings' => array_merge( $stored['warnings'], $warn_up ),
 					'log'      => array(
 						'post_id' => $stored['id'],
 						'detail'  => 'register ' . $id . ' as #' . $stored['id'],
@@ -718,6 +729,32 @@ final class PhotoStage {
 				);
 			}
 		);
+	}
+
+	/**
+	 * 登録する写真の長辺を決める（0.9.42）。
+	 * - long_side の指定があればそれ（400〜2048）。
+	 * - 仕上げ（develop）をかけた写真は 2048（小さければ拡大）。
+	 * - 元が小さい写真（長辺 UPSCALE_MIN 未満）は、upscale を false にしない限り、元の UPSCALE_FACTOR 倍まで（上限 2048）に拡大する（auto）。
+	 *   2026-12-10、元の記事の写真が 400×540 前後しかなく、そのまま登録すると粗く見えたため。
+	 * - ほかは 2048 を超える分だけ縮める。
+	 *
+	 * @return array{long:int,auto:bool}
+	 */
+	public static function final_long( int $cur, bool $developed, int $requested, bool $upscale ): array {
+		$auto = false;
+		if ( $requested > 0 ) {
+			$long = $requested;
+		} elseif ( $developed ) {
+			$long = self::FINAL_MAX;
+		} elseif ( $upscale && $cur < self::UPSCALE_MIN ) {
+			$long = min( self::FINAL_MAX, $cur * self::UPSCALE_FACTOR );
+			$auto = $long > $cur;
+		} else {
+			$long = min( $cur, self::FINAL_MAX );
+		}
+		$long = max( 400, min( self::FINAL_MAX, $long ) );
+		return array( 'long' => $long, 'auto' => $auto );
 	}
 
 	/**

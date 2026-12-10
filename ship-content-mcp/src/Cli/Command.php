@@ -925,7 +925,28 @@ final class Command {
 			json_encode( $t_pok, JSON_UNESCAPED_UNICODE ) . ' ' . implode( ' / ', $t_pe )
 		);
 
-		// --- IP ---		// --- IP ---
+		// --- 登録する写真の長辺（0.9.42） ---
+		$t_fl = array();
+		foreach ( array(
+			array( 405, false, 0, true ),    // 小さい：4倍の 1620
+			array( 200, false, 0, true ),    // 小さい：4倍の 800
+			array( 800, false, 0, true ),    // 小さい：4倍は 3200 → 2048
+			array( 405, false, 0, false ),   // upscale=false：そのまま
+			array( 1700, false, 0, true ),   // 小さくない：そのまま
+			array( 3000, false, 0, true ),   // 大きい：2048 に縮める
+			array( 405, true, 0, true ),     // 仕上げ：2048
+			array( 405, false, 1024, true ), // long_side の指定
+		) as [ $t_c, $t_d, $t_r, $t_u ] ) {
+			$t_f    = PhotoStage::final_long( $t_c, $t_d, $t_r, $t_u );
+			$t_fl[] = $t_f['long'] . ( $t_f['auto'] ? 'a' : '' );
+		}
+		$this->check(
+			'T84 登録する写真の長辺：小さい写真は4倍まで・2048 までに拡大、upscale=false・long_side・仕上げのとき（0.9.42）',
+			array( '1620a', '800a', '2048a', '405', '1700', '2048', '2048', '1024' ) === $t_fl,
+			implode( ' ', $t_fl )
+		);
+
+		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 
 		AuditLog::mute( false );
