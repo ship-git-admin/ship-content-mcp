@@ -359,6 +359,13 @@ final class DraftService {
 		$values    = $validator->changes( $acf_input );
 		$this->fail_if( $validator->errors(), 'ACF-002' );
 		$this->warnings = array_merge( $this->warnings, $validator->warnings() );
+		$photos = $validator->image_paths();
+		if ( $featured ) {
+			$photos[ $featured ] = 'featured_media';
+		}
+		if ( $photos || isset( $in['registered_media_ids'] ) ) {
+			$this->fail_if( SourceAudit::photo_errors( trim( (string) ( $in['source_url'] ?? '' ) ), $photos, 0, $this->warnings, $in['registered_media_ids'] ?? null ), 'INPUT-001' );
+		}
 
 		$changed = array_merge( array( 'post_title' ), null !== $content ? array( 'post_content' ) : array(), null !== $featured ? array( 'featured_media' ) : array(), array_map( static fn( $t ) => 'taxonomy:' . $t, array_keys( array_filter( $terms ) ) ), array_keys( $values ) );
 		unset( $strict );
@@ -476,6 +483,13 @@ final class DraftService {
 		$values    = $validator->changes( $acf_input );
 		$this->fail_if( $validator->errors(), 'ACF-002' );
 		$this->warnings = array_merge( $this->warnings, $validator->warnings() );
+		$photos = $validator->image_paths();
+		if ( $featured ) {
+			$photos[ $featured ] = 'featured_media';
+		}
+		if ( $photos ) {
+			$this->fail_if( SourceAudit::photo_errors( (string) get_post_meta( $post_id, '_ship_content_mcp_source_url', true ), $photos, $post_id, $this->warnings ), 'INPUT-001' );
+		}
 
 		// 消す変更・差分。
 		$old      = PostReader::acf_values( $post_id, $after['data']['field_groups'] );

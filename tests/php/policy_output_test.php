@@ -16,4 +16,15 @@ Policies::save( '公開済み記事は変えない。', array( 'works' => "施�
 $saved = Policies::for_output( 'works' );
 Policies::save( '公開済み記事は変えない。', array( 'works' => '変更後' ), 1 );
 $p = Policies::get();
+if ( '' !== $saved['data']['site_context'] || ! Policies::save( '共通', array(), 1, '<b>会社</b>' ) || Policies::save( '共通', array(), 1, '会社' ) ) {
+	throw new RuntimeException( 'context save' );
+}
+Policies::save( '共通変更', array(), 1 );
+if ( '会社' !== Policies::for_output( 'works' )['data']['site_context'] ) {
+	throw new RuntimeException( 'context omitted' );
+}
+Policies::save( '共通変更', array(), 1, '' );
+if ( '' !== Policies::for_output( 'works' )['data']['site_context'] || '会社' !== Policies::get()['history'][0]['text'] ) {
+	throw new RuntimeException( 'context clear' );
+}
 echo json_encode( array( 'empty' => $empty['data'], 'saved' => $saved['data'], 'revision' => $p['revision'], 'history0' => $p['history'][0]['text'] ?? null, 'history_len' => count( $p['history'] ) ), JSON_UNESCAPED_UNICODE );

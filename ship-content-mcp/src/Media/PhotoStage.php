@@ -700,6 +700,7 @@ final class PhotoStage {
 				$record = array(
 					'source_url'           => (string) $state['source']['url'],
 					'source_attachment_id' => (int) $state['source']['attachment_id'],
+					'requested_url'        => (string) ( $state['source']['requested'] ?? '' ),
 					'kind'                 => $kind,
 					'tiles_checked'        => 'exterior' === $kind ? count( $grid['tiles'] ) : 0,
 					'masks'                => $masks,

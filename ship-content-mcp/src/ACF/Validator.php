@@ -33,6 +33,13 @@ final class Validator {
 
 	private int $nodes = 0;
 
+	/** @var array<int,string> 検証済みの画像IDと入力位置。数値・スタッフIDは対象外。 */
+	private array $image_paths = array();
+
+	public function image_paths(): array {
+		return $this->image_paths;
+	}
+
 	/**
 	 * @param list<array<string,mixed>> $groups SchemaReader の field_groups
 	 */
@@ -79,6 +86,7 @@ final class Validator {
 	 * @return array<string,mixed> field key => 保存する値（エラーがあれば一部だけ）
 	 */
 	public function changes( array $changes ): array {
+		$this->image_paths = array();
 		$out  = array();
 		$seen = array();
 		foreach ( $changes as $i => $c ) {
@@ -359,6 +367,7 @@ final class Validator {
 				return null;
 			}
 		}
+		$this->image_paths[ $id ] = $path;
 		return $id;
 	}
 

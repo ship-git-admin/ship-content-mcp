@@ -30,13 +30,19 @@ final class SourceReader {
 	/** 本文ではない所（クラス名・ID の語）。 */
 	private const SKIP_CLASS = '/(^|[\s_-])(related|recommend|breadcrumbs?|pagination|pager|share|sns|cta|sidebar|widget|gnav|g-nav|menu|ranking|popular|banner|mfp-hide|hori-card|vert-card|other-works|other|comments?|footer|header|navi?|modal|popup)([\s_-]|$)/i';
 
+	/** 「◯◯-comment」の ◯◯ がこの語で終わるときは、読者のコメント欄とみて読まない。 */
+	private const READER_COMMENT = '/(^|[_-])(post|entry|article|blog|user|reply|leave|add|write|wp|single|list|area|box|section|wrap|fb|disqus|recent|new|latest)$/i';
+
+	/** リンクを本文のリンクとして数えない所（監修者・筆者の紹介の中）。 */
+	private const PROFILE_CLASS = '/(^|[\s_-])(supervisor|author|profile|writer|byline|bio)([\s_-]|$)/i';
+
 	/** 中を読まない要素。 */
 	private const SKIP_TAGS = array( 'script', 'style', 'noscript', 'svg', 'form', 'iframe', 'button', 'select', 'textarea', 'nav', 'header', 'footer', 'aside', 'template', 'video', 'audio', 'canvas', 'object' );
 
 	/**
 	 * ページを読む。
 	 *
-	 * @return array{title:string,url:string,blocks:list<array<string,mixed>>,images:list<array<string,mixed>>,text:string,truncated:bool}
+	 * @return array{title:string,url:string,blocks:list<array<string,mixed>>,images:list<array<string,mixed>>,links:list<array<string,mixed>>,links_truncated:bool,text:string,truncated:bool}
 	 * @throws DomainError
 	 */
 	public static function fetch( string $url ): array {
@@ -46,7 +52,7 @@ final class SourceReader {
 		}
 		$page = self::parse( $got['body'], $url );
 		// 文も控える（review-draft が、参考の記事にしかない言葉を元の記事と比べる。0.9.38）。
-		set_transient( self::CACHE_PREFIX . md5( $url ), array( 'url' => $url, 'images' => $page['images'], 'text' => mb_substr( (string) $page['text'], 0, self::MAX_TEXT ) ), self::CACHE_TTL );
+		set_transient( self::CACHE_PREFIX . md5( $url ), array( 'url' => $url, 'links' => $page['links'], 'images' => $page['images'], 'text' => mb_substr( (string) $page['text'], 0, self::MAX_TEXT ) ), self::CACHE_TTL );
 		return $page;
 	}
 
@@ -69,9 +75,13 @@ final class SourceReader {
 	/**
 	 * HTML を読み分ける（WordPress を使わない。手元の試験で確かめる）。
 	 *
-	 * @return array{title:string,url:string,blocks:list<array<string,mixed>>,images:list<array<string,mixed>>,text:string,truncated:bool}
+	 * @return array{title:string,url:string,blocks:list<array<string,mixed>>,images:list<array<string,mixed>>,links:list<array<string,mixed>>,links_truncated:bool,text:string,truncated:bool}
 	 */
 	public static function parse( string $html, string $base_url ): array {
+		// 一部のページは要素IDの途中に壊れたバイトを含む。以降の日本語を別の符号化として解析させない。
+		if ( ! mb_check_encoding( $html, 'UTF-8' ) && preg_match( '~<meta\b[^>]*charset\s*=\s*["\']?utf-?8\b~i', $html ) ) {
+			$html = mb_convert_encoding( $html, 'UTF-8', 'UTF-8' );
+		}
 		$doc  = new \DOMDocument();
 		$prev = libxml_use_internal_errors( true );
 		$doc->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOWARNING | LIBXML_NOERROR | LIBXML_COMPACT );
@@ -104,7 +114,20 @@ final class SourceReader {
 			'heading' => '',
 			'base'    => $base_url,
 		);
+		$links = array();
+		$heading = '';
 		if ( $root instanceof \DOMElement ) {
+			// 本文のすぐ前の「記事のヘッダー」に置かれた概要の表を、本文より先に読む（lead_data）。
+			foreach ( self::lead_data( $root, $xp ) as $section ) {
+				// 概要の表に載った商品の画像を、工事の写真に混ぜない。
+				$info = $section->cloneNode( true );
+				foreach ( iterator_to_array( $info->getElementsByTagName( 'img' ) ) as $product ) {
+					$product->parentNode->removeChild( $product );
+				}
+				self::links( $info, $base_url, $links, $heading );
+				self::walk( $info, $st );
+			}
+			self::links( $root, $base_url, $links, $heading );
 			self::walk( $root, $st );
 		}
 		$lines = array();
@@ -131,8 +154,57 @@ final class SourceReader {
 			'blocks'    => $st['blocks'],
 			'images'    => $st['images'],
 			'text'      => implode( "\n\n", $lines ),
+			'links' => array_slice( $links, 0, 80 ),
+			'links_truncated' => count( $links ) > 80,
 			'truncated' => $trunc,
 		);
+	}
+
+	/**
+	 * 本文のすぐ前にある「記事のヘッダー」の中の、概要の表・定義リスト（の入れ物）を返す。
+	 *
+	 * 工事の概要（地域・工期・費用など）を、本文（article）の外の header に置くサイトがある。
+	 * サイト共通のヘッダーを読まないよう、次のときだけ読む（クラス名・サイト名では見分けない）：
+	 * - 本文の根が main ではなく article（main があるページは、その中に全部ある）。
+	 * - 根のすぐ前の要素（script・style は飛ばす）が header。あいだに別の要素があれば読まない。
+	 * - 読むのは header の中の表・定義リストと、それを入れている入れ物だけ（見出し・写真・ボタンは読まない）。
+	 *
+	 * @return list<\DOMElement>
+	 */
+	private static function lead_data( \DOMElement $root, \DOMXPath $xp ): array {
+		if ( 'article' !== strtolower( $root->tagName ) ) {
+			return array();
+		}
+		$head = $root->previousSibling;
+		while ( $head && ( ! $head instanceof \DOMElement || in_array( strtolower( $head->tagName ), array( 'script', 'style', 'noscript', 'template' ), true ) ) ) {
+			$head = $head->previousSibling;
+		}
+		if ( ! $head instanceof \DOMElement || 'header' !== strtolower( $head->tagName ) ) {
+			return array();
+		}
+		$found = $xp->query( './/table|.//dl', $head );
+		$out   = array();
+		$seen  = array();
+		foreach ( $found ? $found : array() as $t ) {
+			// 入れ子の表・ナビ・本文でない所の中は読まない。
+			for ( $a = $t->parentNode; $a instanceof \DOMElement && $a !== $head; $a = $a->parentNode ) {
+				if ( in_array( strtolower( $a->tagName ), array_merge( self::SKIP_TAGS, array( 'table', 'dl' ) ), true ) || self::skip_by_class( $a ) ) {
+					continue 2;
+				}
+			}
+			// 表のそばの注記も読めるよう、表の入れ物ごと読む（入れ物に見出しがあるとき・header の直下のときは表だけ）。
+			$box = $t->parentNode;
+			if ( ! $box instanceof \DOMElement || $box === $head || $xp->query( './/h1|.//h2|.//h3|.//h4|.//h5|.//h6', $box )->length > 0 ) {
+				$box = $t;
+			}
+			$id = spl_object_id( $box );
+			if ( isset( $seen[ $id ] ) || self::skip_by_class( $t ) || ( $box !== $t && self::skip_by_class( $box ) ) ) {
+				continue;
+			}
+			$seen[ $id ] = true;
+			$out[]       = $box;
+		}
+		return $out;
 	}
 
 	/**
@@ -349,6 +421,89 @@ final class SourceReader {
 		return (string) preg_replace( '#^https?://#', '', $u );
 	}
 
+	/** URLを取り出すだけでリンク先にはアクセスしない。 */
+	public static function link_url( string $href, string $base ): string {
+		$href = trim( $href );
+		if ( '' === $href || strlen( $href ) > 2048 || preg_match( '~[\x00-\x1f\\\\]|^(?:#|(?!https?://)[a-z][a-z0-9+.-]*:)~i', $href ) ) {
+			return '';
+		}
+		if ( str_starts_with( $href, '?' ) ) {
+			$href = explode( '?', explode( '#', $base )[0] )[0] . $href;
+		}
+		$url = self::absolute( htmlspecialchars( $href, ENT_QUOTES, 'UTF-8' ), $base );
+		$p   = parse_url( $url );
+		if ( empty( $p['host'] ) || isset( $p['user'] ) || ! in_array( strtolower( $p['scheme'] ?? '' ), array( 'http', 'https' ), true ) ) {
+			return '';
+		}
+		$path = $p['path'] ?? '/';
+		$parts = array();
+		foreach ( explode( '/', substr( $path, 1 ) ) as $segment ) {
+			if ( '..' === $segment ) {
+				array_pop( $parts );
+			} elseif ( '.' !== $segment ) {
+				$parts[] = $segment;
+			}
+		}
+		return strtolower( $p['scheme'] . '://' . $p['host'] ) . ( isset( $p['port'] ) ? ':' . $p['port'] : '' )
+			. '/' . implode( '/', $parts ) . ( isset( $p['query'] ) ? '?' . $p['query'] : '' ) . ( isset( $p['fragment'] ) ? '#' . $p['fragment'] : '' );
+	}
+
+	/** 表や段落が本文の読み取りでひとまとまりになっても、個別のリンクと見出しを残す。 */
+	private static function links( \DOMElement $root, string $base, array &$out, string &$heading ): void {
+		foreach ( $root->childNodes as $node ) {
+			if ( count( $out ) > 80 ) {
+				return;
+			}
+			if ( ! $node instanceof \DOMElement || in_array( $node->tagName, self::SKIP_TAGS, true ) || self::skip_by_class( $node ) || 1 === preg_match( self::PROFILE_CLASS, $node->getAttribute( 'class' ) . ' ' . $node->getAttribute( 'id' ) ) ) {
+				continue;
+			}
+			if ( preg_match( '/^h[1-6]$/', $node->tagName ) ) {
+				$heading = mb_substr( self::clean( $node->textContent ), 0, 80 );
+			}
+			if ( 'a' !== $node->tagName ) {
+				self::links( $node, $base, $out, $heading );
+				continue;
+			}
+			$href = trim( $node->getAttribute( 'href' ) );
+			$url  = self::link_url( $href, $base );
+			$text = self::clean( $node->textContent );
+			if ( '' === $text ) {
+				$text = self::clean( $node->getAttribute( 'aria-label' ) ?: ( $node->getElementsByTagName( 'img' )->item( 0 )?->getAttribute( 'alt' ) ?? '' ) );
+			}
+			if ( '' === $url || '' === $text || preg_match( '~\.(?:jpe?g|webp|png|gif|avif)(?:[?#]|$)~i', $url ) ) {
+				continue;
+			}
+			$section = $heading;
+			$context = '';
+			for ( $a = $node; $a instanceof \DOMElement && ! in_array( $a->tagName, array( 'body', 'main', 'article', 'section', 'table' ), true ); $a = $a->parentNode ) {
+				if ( 'tr' === $a->tagName ) {
+					$th = $a->getElementsByTagName( 'th' )->item( 0 );
+					$section = $th ? self::clean( $th->textContent ) : $section;
+					break;
+				}
+				for ( $s = $a->previousSibling, $n = 0; $s && $n < 60 && '' === $context; $s = $s->previousSibling, ++$n ) {
+					if ( $s instanceof \DOMElement && 'a' === $s->tagName ) {
+						break;
+					}
+					if ( $s instanceof \DOMText && preg_match( '/【([^】]{1,50})】/u', $s->textContent, $m ) ) {
+						$context = $m[1];
+					}
+				}
+			}
+			$out[] = array(
+				'text' => mb_substr( $text, 0, 160 ), 'href' => $href, 'url' => $url,
+				'section' => mb_substr( $section, 0, 80 ), 'context' => $context,
+				'target' => '_blank' === $node->getAttribute( 'target' ) ? '_blank' : '',
+				'rel' => mb_substr( $node->getAttribute( 'rel' ), 0, 80 ),
+			);
+		}
+	}
+
+	public static function cached_links( string $url ): ?array {
+		$c = get_transient( self::CACHE_PREFIX . md5( trim( $url ) ) );
+		return is_array( $c['links'] ?? null ) ? $c['links'] : null;
+	}
+
 	private static function absolute( string $u, string $base ): string {
 		$u = trim( html_entity_decode( $u, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 		if ( '' === $u || str_starts_with( $u, 'data:' ) || str_starts_with( $u, '#' ) ) {
@@ -382,22 +537,45 @@ final class SourceReader {
 	}
 
 	private static function skip_by_class( \DOMElement $e ): bool {
-		$c = $e->getAttribute( 'class' ) . ' ' . $e->getAttribute( 'id' );
-		return '' !== trim( $c ) && 1 === preg_match( self::SKIP_CLASS, $c );
+		$c = trim( $e->getAttribute( 'class' ) . ' ' . $e->getAttribute( 'id' ) );
+		if ( '' === $c ) {
+			return false;
+		}
+		// 「comment」で読まないのは、読者のコメント欄（comment・comments・comment-list・post-comment など）だけ。
+		// 「担当者__comment」「voice-comment」のように、ほかの名前の後ろに付く単数形は、
+		// 担当者・お客様のコメントの欄（記事の本文）なので読む。名前のほかの部分（banner など）は今までどおり見る。
+		$tokens = preg_split( '/\s+/', $c );
+		foreach ( $tokens ? $tokens : array() as $i => $t ) {
+			if ( preg_match( '/^(.+?)[_-]+comment$/i', $t, $m ) && ! preg_match( self::READER_COMMENT, $m[1] ) ) {
+				$tokens[ $i ] = $m[1];
+			}
+		}
+		return 1 === preg_match( self::SKIP_CLASS, implode( ' ', (array) $tokens ) );
 	}
 
 	/** 要素の文（br は改行。中の写真は除く）。 */
 	private static function inner_text( \DOMElement $e ): string {
-		$out = '';
+		$out   = '';
+		$list  = in_array( strtolower( $e->tagName ), array( 'ul', 'ol' ), true );
+		$items = 0;
 		foreach ( $e->childNodes as $c ) {
 			if ( $c instanceof \DOMText ) {
-				$out .= (string) $c->nodeValue;
+				// 箇条書きの項目のあいだの改行・字下げは、文に入れない。
+				if ( ! $list || '' !== trim( (string) $c->nodeValue ) ) {
+					$out .= (string) $c->nodeValue;
+				}
 			} elseif ( $c instanceof \DOMElement ) {
 				$tag = strtolower( $c->tagName );
 				if ( 'br' === $tag ) {
 					$out .= "\n";
 				} elseif ( ! in_array( $tag, array_merge( self::SKIP_TAGS, array( 'img' ) ), true ) ) {
-					$out .= self::inner_text( $c );
+					$inner = self::inner_text( $c );
+					// 表のセルなどの中の箇条書きは、項目が1語につながらないよう「 / 」で区切る。
+					if ( $list && 'li' === $tag && '' !== $inner ) {
+						$out .= ( $items++ > 0 ? ' / ' : '' ) . $inner;
+					} else {
+						$out .= $inner;
+					}
 				}
 			}
 		}

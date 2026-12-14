@@ -11,6 +11,9 @@
     "schema_fingerprint"
   ],
   "properties": {
+    "policy_version": {"type": "integer", "minimum": 1},
+    "source_url": {"type": "string", "maxLength": 2000},
+    "registered_media_ids": {"type": "array", "maxItems": 300, "items": {"type": "integer", "minimum": 1}},
     "post_type": {
       "type": "string",
       "minLength": 1,

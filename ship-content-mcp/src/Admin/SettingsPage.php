@@ -142,21 +142,66 @@ final class SettingsPage {
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'ship_content_mcp_save_policies' );
 		echo '<input type="hidden" name="action" value="ship_content_mcp_save_policies">';
-		echo '<h2>サイト共通</h2><textarea name="site_policy" rows="6" class="large-text" maxlength="' . (int) Policies::MAX_LENGTH . '">' . esc_textarea( $p['site']['text'] ) . '</textarea>';
+		echo <<<'HTML'
+<style>
+.scm-editor{margin-top:24px}
+.scm-editor h2{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.scm-editor textarea{display:block;width:100%;line-height:1.6;resize:vertical;margin:8px 0}
+.scm-fields{padding:12px;background:white;border:1px solid #c3c4c7;overflow-wrap:anywhere}
+.scm-fields{max-height:380px;overflow:auto;margin-bottom:12px}
+.scm-fields summary{cursor:pointer}
+.scm-editor textarea.scm-full{field-sizing:content;min-height:10em;max-height:none;resize:none;overflow:hidden}
+</style>
+<script>
+(function(){
+	const nativeSizing=CSS.supports('field-sizing','content');
+	function fit(area){
+		if(nativeSizing || !area.classList.contains('scm-full'))return;
+		area.style.height='auto';
+		area.style.height=(area.scrollHeight+area.offsetHeight-area.clientHeight)+'px';
+	}
+	document.addEventListener('click',function(event){
+		const button=event.target.closest('.scm-editor button[aria-controls]');
+		if(!button)return;
+		const area=document.getElementById(button.getAttribute('aria-controls'));
+		const full=area.classList.toggle('scm-full');
+		if(full){
+			area.dataset.previousHeight=area.style.height;
+			area.style.height='';
+			fit(area);
+			area.scrollTop=0;
+		}else{
+			area.style.height=area.dataset.previousHeight;
+		}
+		button.textContent=full?'通常の高さに戻す':'全文表示・編集';
+		button.setAttribute('aria-expanded',String(full));
+		area.focus({preventScroll:true});
+	});
+	if(!nativeSizing){
+		document.addEventListener('input',function(event){
+			if(event.target.matches('.scm-editor textarea'))fit(event.target);
+		});
+		window.addEventListener('resize',function(){
+			document.querySelectorAll('.scm-editor textarea.scm-full').forEach(fit);
+		});
+	}
+})();
+</script>
+HTML;
+		self::policy_editor( 'site_policy', 'サイト共通', $p['site']['text'], '全記事に共通する表記や文章のルールを入力します。', 16 );
+		self::policy_editor( 'site_context', '会社・サイト固有の情報（任意）', $p['context']['text'], '会社名・対応地域・得意分野など、公開できる情報を入力します。複数社で共用する場合は空欄にしてください。個別の工事内容・費用・お客様の情報は含めません。', 6 );
 		foreach ( $types as $name ) {
 			$obj = get_post_type_object( $name );
-			echo '<h2>' . esc_html( $obj ? $obj->label : $name ) . ' <code>' . esc_html( $name ) . '</code></h2>';
-			echo '<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">';
-			echo '<textarea name="type_policy[' . esc_attr( $name ) . ']" rows="10" class="large-text" maxlength="' . (int) Policies::MAX_LENGTH . '" style="flex:1 1 420px">' . esc_textarea( $p['types'][ $name ]['text'] ?? '' ) . '</textarea>';
-			echo '<details style="flex:1 1 360px;max-height:360px;overflow:auto;background:#fff;border:1px solid #c3c4c7;padding:8px"><summary>この投稿タイプの入力欄（参考・読み取り専用）</summary>';
+			self::policy_editor( 'type_policy[' . $name . ']', ( $obj ? $obj->label : $name ) . '（' . $name . '）', $p['types'][ $name ]['text'] ?? '', 'この投稿タイプだけに適用する制作方針を入力します。', 20 );
+			echo '<details class="scm-fields"><summary>この投稿タイプの入力欄（参考・読み取り専用）</summary>';
 			self::schema_tree( $name );
-			echo '</details></div>';
+			echo '</details>';
 		}
 		echo '<p class="description">版：' . esc_html( (string) Policies::version() ) . '（それぞれ ' . esc_html( number_format( Policies::MAX_LENGTH ) ) . '字まで）</p>';
 		submit_button( '制作方針を保存' );
 		echo '</form>';
 		if ( array() !== $p['history'] ) {
-			echo '<h2>変更の履歴（変更前の文、新しい順）</h2><table class="widefat striped"><thead><tr><th>対象</th><th>その文を保存した日時・人</th><th>変更前の文</th></tr></thead><tbody>';
+			echo '<h2>変更の履歴（変更前の文、新しい順）</h2><table class="widefat striped" style="width:100%;overflow-wrap:anywhere;table-layout:fixed"><colgroup><col style="width:20%"><col style="width:28%"><col></colgroup><thead><tr><th>対象</th><th>その文を保存した日時・人</th><th>変更前の文</th></tr></thead><tbody>';
 			foreach ( $p['history'] as $h ) {
 				$who = ! empty( $h['modified_by'] ) ? get_userdata( (int) $h['modified_by'] ) : null;
 				echo '<tr><td>' . esc_html( (string) $h['scope'] ) . '</td><td>' . esc_html( ( $h['modified'] ? wp_date( 'Y-m-d H:i', (int) $h['modified'] ) : '（初期）' ) . ( $who ? '・' . $who->display_name : '' ) ) . '</td><td><div style="white-space:pre-wrap;max-height:8em;overflow:auto">' . esc_html( (string) $h['text'] ) . '</div></td></tr>';
@@ -508,9 +553,19 @@ final class SettingsPage {
 		self::back( 'settings', 'saved' );
 	}
 
+	private static function policy_editor( string $name, string $label, string $text, string $hint, int $rows ): void {
+		$id = 'scm-' . sanitize_key( $name );
+		echo '<section class="scm-editor"><h2><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
+		echo '<button type="button" class="button" aria-expanded="false" aria-controls="' . esc_attr( $id ) . '">全文表示・編集</button></h2>';
+		echo '<p class="description">' . esc_html( $hint ) . '</p>';
+		echo '<textarea id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" rows="' . (int) $rows . '" class="large-text" maxlength="' . (int) Policies::MAX_LENGTH . '">' . esc_textarea( $text ) . '</textarea>';
+		echo '</section>';
+	}
+
 	public static function handle_save_policies(): void {
 		self::guard( 'ship_content_mcp_save_policies' );
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() で確認済み
+		$context = isset( $_POST['site_context'] ) && is_string( $_POST['site_context'] ) ? wp_unslash( $_POST['site_context'] ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		$site  = (string) wp_unslash( $_POST['site_policy'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Policies::save で無害化
 		$types = array();
 		$raw   = isset( $_POST['type_policy'] ) && is_array( $_POST['type_policy'] ) ? wp_unslash( $_POST['type_policy'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
@@ -520,7 +575,7 @@ final class SettingsPage {
 				$types[ $name ] = (string) $raw[ $name ];
 			}
 		}
-		$changed = Policies::save( $site, $types, get_current_user_id() );
+		$changed = Policies::save( $site, $types, get_current_user_id(), $context );
 		if ( $changed ) {
 			AuditLog::write( 'admin', 'ok', '', 'policies saved' );
 		}

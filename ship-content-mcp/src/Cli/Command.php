@@ -602,7 +602,7 @@ final class Command {
 		$this->check( 'T41 使える投稿タイプがある', array() !== $allowed, implode( ',', $allowed ) );
 		foreach ( $allowed as $pt ) {
 			$p = Policies::for_output( $pt );
-			$this->check( 'T42 制作方針の形：' . $pt, array( 'post_type', 'site_policy', 'type_policy', 'version', 'warnings' ) === array_keys( $p['data'] ) && $p['data']['version'] >= 1 );
+			$this->check( 'T42 制作方針の形：' . $pt, array() === array_diff( array( 'post_type', 'site_context', 'site_policy', 'type_policy', 'version', 'warnings' ), array_keys( $p['data'] ) ) && $p['data']['version'] >= 1 );
 			if ( ! function_exists( 'acf_get_field_groups' ) ) {
 				continue;
 			}

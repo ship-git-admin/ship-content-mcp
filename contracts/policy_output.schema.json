@@ -17,6 +17,10 @@
     "site_policy": {
       "type": "string"
     },
+    "site_context": {
+      "type": "string",
+      "description": "Optional company background, distinct from writing instructions."
+    },
     "type_policy": {
       "type": "string"
     },
