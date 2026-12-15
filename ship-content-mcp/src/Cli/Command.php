@@ -1,6 +1,6 @@
 <?php
 /**
- * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|token|revoke]|references [show|import|clear]|prelaunch [--yes]|cleanup-tests [--yes]
+ * WP-CLI：wp ship-content-mcp status|selftest|enable|disable|post-type <name> <status>|keys [list|token|revoke]|references [show|import|clear]|lessons [show|approve|reject|on|off] <id>|prelaunch [--yes]|cleanup-tests [--yes]
  *
  * selftest は読み取りが中心。書くのは、使い捨て番号の表への試験の行だけ（最後に消す）。ユーザー・投稿・鍵は作らない。
  *
@@ -26,6 +26,7 @@ use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Policy\References;
 use ShipContentMcp\Security\AccessGate;
+use ShipContentMcp\Policy\Lessons;
 use ShipContentMcp\Security\AuditLog;
 use ShipContentMcp\Security\ConnectionInfo;
 use ShipContentMcp\Security\DeviceKeys;
@@ -38,6 +39,65 @@ final class Command {
 
 	/** @var list<array{0:string,1:bool,2:string}> */
 	private array $results = array();
+
+	/**
+	 * 学んだルール（0.9.56）を見る・採用する・見送る・止める。
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<action>]
+	 * : show（既定）・approve・reject・on・off・log
+	 *
+	 * [<id>]
+	 * : ルールの id（b01・s3 など）
+	 *
+	 * @param list<string>          $args
+	 * @param array<string,string>  $assoc
+	 */
+	public function lessons( array $args, array $assoc ): void {
+		unset( $assoc );
+		$action = $args[0] ?? 'show';
+		$id     = (string) ( $args[1] ?? '' );
+		if ( in_array( $action, array( 'approve', 'reject', 'on', 'off' ), true ) ) {
+			if ( ! preg_match( '/^[bs][0-9]+$/', $id ) ) {
+				\WP_CLI::error( 'ルールの id を指定してください（例：s3）' );
+			}
+			$changed = Lessons::act( $id, $action, get_current_user_id() );
+			if ( $changed ) {
+				AuditLog::write( 'admin', 'ok', '', 'lessons ' . $action . ' ' . $id . ' via cli' );
+			}
+			\WP_CLI::success( $changed ? '保存しました' : '変更はありませんでした' );
+			return;
+		}
+		if ( 'log' === $action ) {
+			$rows = array();
+			foreach ( array_reverse( Lessons::get()['log'] ) as $l ) {
+				$rows[] = array(
+					'id'          => $l['id'],
+					'post'        => $l['post_id'],
+					'field'       => $l['field'],
+					'kind'        => $l['kind'],
+					'instruction' => mb_substr( (string) $l['instruction'], 0, 40 ),
+					'rule'        => $l['rule'],
+				);
+			}
+			\WP_CLI\Utils\format_items( 'table', $rows, array( 'id', 'post', 'field', 'kind', 'instruction', 'rule' ) );
+			return;
+		}
+		$rows = array();
+		foreach ( Lessons::all() as $r ) {
+			$rows[] = array(
+				'id'     => $r['id'],
+				'status' => $r['status'],
+				'origin' => $r['origin'],
+				'kind'   => $r['kind'],
+				'posts'  => $r['posts'],
+				'text'   => $r['text'],
+			);
+		}
+		\WP_CLI\Utils\format_items( 'table', $rows, array( 'id', 'status', 'origin', 'kind', 'posts', 'text' ) );
+		\WP_CLI::log( '有効なルールの字数：' . Lessons::active_chars() . '字（最初の返事は ' . Lessons::BUDGET_FIRST . '字まで）' );
+	}
 
 	/**
 	 * 参考の記事（0.9.38）を見る・入れる・消す。
@@ -944,6 +1004,32 @@ final class Command {
 			'T84 登録する写真の長辺：小さい写真は4倍まで・2048 までに拡大、upscale=false・long_side・仕上げのとき（0.9.42）',
 			array( '1620a', '800a', '2048a', '405', '1700', '2048', '2048', '1024' ) === $t_fl,
 			implode( ' ', $t_fl )
+		);
+
+		// --- 学んだルール（0.9.56）：WordPress を使わない部分だけ（オプションは書かない） ---
+		$t_rules = Lessons::merge_rules(
+			array( 'b02' ),
+			array(
+				array( 'id' => 's1', 'text' => 'お客様の声の欄は、声の後ろに結びの文を足さない。', 'kind' => 'format', 'fields' => array( '声' ), 'status' => 'active', 'posts' => array( 1, 2, 3 ) ),
+				array( 'id' => 's2', 'text' => '見送った候補', 'kind' => 'other', 'status' => 'rejected', 'posts' => array( 1 ) ),
+				array( 'id' => 's3', 'text' => '別の投稿タイプのルール', 'kind' => 'other', 'post_type' => 'blog', 'status' => 'active' ),
+			)
+		);
+		$t_all  = Lessons::select( $t_rules, 'works', 100000 );
+		$t_ids  = array_column( $t_all['rules'], 'id' );
+		$t_voic = Lessons::select( $t_rules, 'works', 100000, 'お客様からの声' );
+		$t_cut  = Lessons::select( $t_rules, 'works', 120 );
+		$t_bmax = max( array_map( static fn( $r ) => mb_strlen( $r['text'] ), array_values( Lessons::BUILTIN ) ) );
+		$this->check(
+			'T85 学んだルール：止めた初期のルール・見送り・別の投稿タイプは渡さない、欄に関係するルールが先、字数の上限で切る、初期のルールは汎用の短い文（0.9.56）',
+			! in_array( 'b02', $t_ids, true ) && ! in_array( 's2', $t_ids, true ) && ! in_array( 's3', $t_ids, true ) && 's1' === $t_ids[0]
+			&& 's1' === $t_voic['rules'][0]['id'] && 'b04' === $t_voic['rules'][1]['id'] && ! in_array( 'b10', array_column( $t_voic['rules'], 'id' ), true )
+			&& $t_cut['chars'] <= 120 && $t_cut['omitted'] > 0
+			&& $t_bmax <= Lessons::RULE_MAX && ! Lessons::has_specific_number( implode( '', array_column( array_values( Lessons::BUILTIN ), 'text' ) ) )
+			&& Lessons::normalize( 'A、b。 c' ) === Lessons::normalize( 'a b c' ) && '' === Lessons::clean_lesson( '<b></b> https://example.com/x ' )
+			&& in_array( Abilities::RECORD_FIX, Abilities::TOOLS, true ) && in_array( Abilities::GET_LESSONS, Abilities::TOOLS, true )
+			&& mb_strlen( implode( '', array_column( Lessons::select( Lessons::merge_rules( array(), array() ), 'works', Lessons::BUDGET_FIRST )['rules'], 'text' ) ) ) <= Lessons::BUDGET_FIRST,
+			implode( ' ', $t_ids ) . ' / ' . implode( ' ', array_column( $t_voic['rules'], 'id' ) ) . ' / cut ' . $t_cut['chars'] . '+' . $t_cut['omitted']
 		);
 
 		// --- IP ---

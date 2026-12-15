@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.9.47';
+export const VERSION = '0.9.56';
 const PROTOCOL_VERSION = '2025-11-25';
 export const TOKEN_RE = /^smcp_(k[0-9a-f]{16})_[A-Za-z0-9_-]{43}$/;
 

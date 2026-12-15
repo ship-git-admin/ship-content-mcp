@@ -36,6 +36,9 @@ echo "== 制作方針の「そろえる表記」の読み取り"
 echo "== 下書きの通読（review-draft の確かめごと・制作方針の節）"
 "$PHP" tests/php/review_test.php | tail -1
 
+echo "== 学んだルール（直しの記録・候補・選び方・字数の上限）"
+"$PHP" tests/php/lessons_test.php | tail -1
+
 echo "== 参考の記事（読み分け・選び方・同じ言い回しと参考の記事にしかない言葉）"
 "$PHP" tests/php/reference_test.php | tail -1
 
