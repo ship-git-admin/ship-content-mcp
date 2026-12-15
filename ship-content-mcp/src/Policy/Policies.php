@@ -35,6 +35,31 @@ final class Policies {
 	}
 
 	/**
+	 * 最初の返事で AI が読む制作方針の字数（0.9.57）。site・context・types は、それぞれの文の字数。
+	 *
+	 * @param list<string> $post_types 返事に入れる投稿タイプ
+	 * @return array{site:int,context:int,types:array<string,int>,total:int}
+	 */
+	public static function read_chars( array $post_types ): array {
+		$p     = self::get();
+		$types = array();
+		foreach ( $post_types as $name ) {
+			$n = mb_strlen( (string) ( $p['types'][ $name ]['text'] ?? '' ) );
+			if ( $n > 0 ) {
+				$types[ $name ] = $n;
+			}
+		}
+		$site    = mb_strlen( (string) $p['site']['text'] );
+		$context = mb_strlen( (string) $p['context']['text'] );
+		return array(
+			'site'    => $site,
+			'context' => $context,
+			'types'   => $types,
+			'total'   => $site + $context + array_sum( $types ),
+		);
+	}
+
+	/**
 	 * policy_output.schema.json の形（post_type, site_policy, type_policy, version, warnings）。
 	 *
 	 * @return array{data:array<string,mixed>,meta:array<string,mixed>}

@@ -82,5 +82,21 @@ t( '記録の上限', L::LOG_MAX === count( L::get()['log'] ) );
 // 整え：タグ・URL・改行を除く
 t( 'lesson の整え', 'ああ いい' === L::clean_lesson( "<b>ああ</b>\nいい https://example.com/a" ) );
 
+
+// 全体の目安（0.9.57）：制作方針の字数を引いた残りだけ、学んだルールに使う
+t( '方針が短ければ学んだルールは上限まで', L::BUDGET_FIRST === L::first_budget( 10000 ) );
+t( '方針で目安に近づくと減る', 500 === L::first_budget( L::READ_TARGET - 500 ) );
+t( '方針が目安を超えたら0', 0 === L::first_budget( L::READ_TARGET + 1 ) );
+
+// 参考の記事を字数の上限に収める
+$mk = fn( $n, $len ) => array( 'n' => $n, 'name' => '架空' . $n, 'good' => array(), 'fields' => array( array( 'name' => '概要', 'text' => str_repeat( 'あ', $len ) ), array( 'name' => '施工中', 'text' => str_repeat( 'い', $len ) ) ) );
+[ $o1, $n1 ] = L::fit_references( array( $mk( 1, 1000 ), $mk( 2, 1000 ) ), 9000 );
+t( '上限の中なら全部', 2 === count( $o1 ) && '' === $n1 );
+[ $o2, $n2 ] = L::fit_references( array( $mk( 1, 2000 ), $mk( 2, 2000 ), $mk( 3, 2000 ) ), 9000 );
+t( '入りきらない2本目からは返さず番号を知らせる', 2 === count( $o2 ) && false !== mb_strpos( $n2, '3番' ) );
+[ $o3, $n3 ] = L::fit_references( array( $mk( 1, 6000 ) ), 9000 );
+$len3 = array_sum( array_map( fn( $f ) => mb_strlen( $f['name'] ) + mb_strlen( $f['text'] ), $o3[0]['fields'] ) );
+t( '1本目が長すぎるときは欄の途中で切る', 1 === count( $o3 ) && $len3 <= 9000 + 20 && false !== mb_strpos( $n3, '切りました' ), (string) $len3 );
+
 echo "OK $ok / NG $ng\n";
 exit( $ng > 0 ? 1 : 0 );

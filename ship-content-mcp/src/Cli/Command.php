@@ -1032,6 +1032,16 @@ final class Command {
 			implode( ' ', $t_ids ) . ' / ' . implode( ' ', array_column( $t_voic['rules'], 'id' ) ) . ' / cut ' . $t_cut['chars'] . '+' . $t_cut['omitted']
 		);
 
+		// --- AI が一度に読む量（0.9.57） ---
+		$t_rc = Policies::read_chars( PostTypes::allowed() );
+		[ $t_ro, $t_rn ] = Lessons::fit_references( array( array( 'n' => 1, 'name' => 'x', 'good' => array(), 'fields' => array( array( 'name' => 'a', 'text' => str_repeat( 'あ', 20000 ) ) ) ), array( 'n' => 2, 'name' => 'y', 'good' => array(), 'fields' => array() ) ), Lessons::REFERENCES_BUDGET );
+		$this->check(
+			'T86 AI が一度に読む量：学んだルールは制作方針の残りの字数まで、参考の記事は1回 ' . Lessons::REFERENCES_BUDGET . '字まで（0.9.57）',
+			Lessons::first_budget( $t_rc['total'] ) === max( 0, min( Lessons::BUDGET_FIRST, Lessons::READ_TARGET - $t_rc['total'] ) ) && 0 === Lessons::first_budget( Lessons::READ_TARGET + 1 )
+			&& 1 === count( $t_ro ) && mb_strlen( $t_ro[0]['fields'][0]['text'] ) <= Lessons::REFERENCES_BUDGET + 20 && false !== mb_strpos( $t_rn, '2番' ),
+			'policy ' . $t_rc['total'] . ' / lessons ' . Lessons::first_budget( $t_rc['total'] )
+		);
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

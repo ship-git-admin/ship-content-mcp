@@ -1166,12 +1166,17 @@ final class Abilities {
 		if ( array() === $rows ) {
 			$warnings[] = '使える投稿タイプがありません。サイト管理者へ確認してください。';
 		}
+		// 最初の返事で AI が読む決まりの字数（0.9.57）。制作方針は切らず、目安を超えたら知らせる。
+		$read_chars = Policies::read_chars( PostTypes::allowed() );
+		if ( $read_chars['total'] > Lessons::READ_TARGET ) {
+			$warnings[] = '制作方針と会社・サイト固有の情報が合わせて ' . $read_chars['total'] . '字あり、目安（' . Lessons::READ_TARGET . '字）を超えています。途中で会話が要約されたら、書く前と保存の前に get-creation-policy で読み直してください。';
+		}
 		return array(
 			'data'     => array(
 				'post_types'      => $rows,
 				'creation_policy' => self::creation_policy(),
-				// これまでの直しから学んだルール（0.9.56）。関係の深い順に、字数の上限まで。
-				'learned_rules'   => Lessons::for_ai( 1 === count( $rows ) ? (string) $rows[0]['name'] : '', Lessons::BUDGET_FIRST ),
+				// これまでの直しから学んだルール（0.9.56）。関係の深い順に、制作方針と合わせた目安（0.9.57）の残りまで。
+				'learned_rules'   => Lessons::for_ai( 1 === count( $rows ) ? (string) $rows[0]['name'] : '', Lessons::first_budget( $read_chars['total'] ) ),
 			),
 			'warnings' => $warnings,
 			'meta'     => array(
@@ -1437,7 +1442,8 @@ final class Abilities {
 			'policy_version' => Policies::version(),
 			'report'         => self::REPORT,
 			// これまでの直しから学んだルール（0.9.56）。見直しのときにも照らす。
-			'learned_rules'  => Lessons::for_ai( $post_type, Lessons::BUDGET_REVIEW ),
+			// 見直しでは、知らせの出た欄に関係するルールを先に、短い字数まで（0.9.57）。
+			'learned_rules'  => Lessons::for_ai( $post_type, Lessons::BUDGET_REVIEW, implode( ' ', array_unique( array_map( static fn( $f ) => (string) ( $f['where'] ?? '' ), array_slice( $findings, 0, DraftReview::MAX_FINDINGS ) ) ) ) ),
 		);
 		if ( count( $findings ) > DraftReview::MAX_FINDINGS ) {
 			$meta['truncated'] = 'findings が多いので、初めの ' . DraftReview::MAX_FINDINGS . ' 件だけを返しました（数は counts）。直してからもう一度呼ぶと、残りが出ます。';
@@ -2018,6 +2024,11 @@ final class Abilities {
 			$picked = References::select( $items, $work, (int) ( $input['limit'] ?? References::MAX_RETURN ) );
 		}
 		$warnings = array();
+		// 1回に返す字数の上限（0.9.57）。2本目からは、入りきらなければ返さず番号だけ知らせる。1本目が長すぎるときは、欄の終わりを切る。
+		[ $picked, $ref_note ] = Lessons::fit_references( $picked, Lessons::REFERENCES_BUDGET );
+		if ( '' !== $ref_note ) {
+			$warnings[] = $ref_note;
+		}
 		if ( array() === $items ) {
 			$warnings[] = 'この投稿タイプの参考の記事はありません。制作方針と見本の記事で書いてください。';
 		} elseif ( array() === $picked ) {

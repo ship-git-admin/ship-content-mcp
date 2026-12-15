@@ -38,8 +38,17 @@ final class Lessons {
 
 	/** AI に1回で渡すルールの字数の上限（最初の list-post-types・review-draft・get-learned-rules）。 */
 	public const BUDGET_FIRST  = 1500;
-	public const BUDGET_REVIEW = 1500;
+	public const BUDGET_REVIEW = 800;
 	public const BUDGET_GET    = 3000;
+
+	/**
+	 * 最初の返事で AI に渡す「決まり」（制作方針・会社・サイト固有の情報・学んだルール）の合計の目安（0.9.57）。
+	 * 制作方針の文は切らない（途中で切ると決まりが黙って抜けるため）。超えたときは、学んだルールを先に減らし、
+	 * それでも超えるなら管理画面と返事で知らせる。
+	 */
+	public const READ_TARGET = 20000;
+	/** 参考の記事を1回に返す字数の上限（0.9.57）。 */
+	public const REFERENCES_BUDGET = 9000;
 
 	/** 直しの種類。 */
 	public const KINDS = array(
@@ -210,6 +219,13 @@ final class Lessons {
 	}
 
 	/**
+	 * 最初の返事で学んだルールに使える字数（WordPress を使わない）。制作方針などの字数を引いた残りで、BUDGET_FIRST まで。
+	 */
+	public static function first_budget( int $policy_chars ): int {
+		return max( 0, min( self::BUDGET_FIRST, self::READ_TARGET - $policy_chars ) );
+	}
+
+	/**
 	 * 返事に付ける形。
 	 *
 	 * @return array<string,mixed>
@@ -224,6 +240,65 @@ final class Lessons {
 			$out['omitted'] = $sel['omitted'] . '件は字数の上限で省きました。欄ごとのルールは get-learned-rules（field に欄の名前）で読めます。';
 		}
 		return $out;
+	}
+
+	/**
+	 * 参考の記事を字数の上限に収める（WordPress を使わない）。fields は [{name, text}] の並び（References::parse の形）。
+	 *
+	 * @param list<array<string,mixed>> $items
+	 * @return array{0:list<array<string,mixed>>,1:string}
+	 */
+	public static function fit_references( array $items, int $budget ): array {
+		$size = static function ( array $it ): int {
+			$n = mb_strlen( (string) ( $it['name'] ?? '' ) );
+			foreach ( (array) ( $it['good'] ?? array() ) as $g ) {
+				$n += mb_strlen( (string) $g );
+			}
+			foreach ( (array) ( $it['fields'] ?? array() ) as $f ) {
+				$n += mb_strlen( (string) ( $f['name'] ?? '' ) ) + mb_strlen( (string) ( $f['text'] ?? '' ) );
+			}
+			return $n;
+		};
+		$out  = array();
+		$used = 0;
+		$left = array();
+		$cut  = false;
+		foreach ( $items as $it ) {
+			$n = $size( $it );
+			if ( $used + $n <= $budget ) {
+				$out[] = $it;
+				$used += $n;
+				continue;
+			}
+			if ( array() === $out ) {
+				// 1本目だけで上限を超える：欄を順に入れ、入りきらない欄の途中で切り、それより後ろの欄は返さない。
+				$room = $budget - ( $n - array_sum( array_map( static fn( $f ) => mb_strlen( (string) ( $f['name'] ?? '' ) ) + mb_strlen( (string) ( $f['text'] ?? '' ) ), (array) ( $it['fields'] ?? array() ) ) ) );
+				$keep = array();
+				foreach ( (array) ( $it['fields'] ?? array() ) as $f ) {
+					$len = mb_strlen( (string) ( $f['name'] ?? '' ) ) + mb_strlen( (string) ( $f['text'] ?? '' ) );
+					if ( $len > $room ) {
+						if ( $room > 50 ) {
+							$f['text'] = mb_substr( (string) $f['text'], 0, $room - mb_strlen( (string) ( $f['name'] ?? '' ) ) ) . '…（字数の上限で切りました）';
+							$keep[]    = $f;
+						}
+						break;
+					}
+					$keep[] = $f;
+					$room  -= $len;
+				}
+				$it['fields'] = $keep;
+				$out[]        = $it;
+				$cut          = true;
+				$used         = $budget;
+				continue;
+			}
+			$left[] = (int) ( $it['n'] ?? 0 );
+		}
+		$note = $cut ? '参考の記事が長いので、1回に返す上限（' . $budget . '字）で後ろの欄を切りました。' : '';
+		if ( array() !== $left ) {
+			$note .= '字数の上限（' . $budget . '字）で、' . implode( '・', $left ) . '番は返していません。読むときは numbers に番号を1つだけ入れて呼んでください。';
+		}
+		return array( $out, $note );
 	}
 
 	// ---- 記録 --------------------------------------------------------------------

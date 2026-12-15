@@ -18,6 +18,7 @@ use ShipContentMcp\Content\StructureLock;
 use ShipContentMcp\Core\Consts;
 use ShipContentMcp\Core\Plugin;
 use ShipContentMcp\Core\Settings;
+use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\MCP\Server;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Policy\Lessons;
@@ -269,6 +270,7 @@ HTML;
 		$p     = Policies::get();
 		$types = PostTypes::allowed();
 		echo '<p>AI は、つないで最初に呼ぶツール（list-post-types）でこの方針を受け取り、それに従って書きます。作業の途中で変えたときは、AI が保存の前に新しい版を読み直します。入力欄の field key と結び付けないので、ACF の構造が変わっても書き直さなくて構いません。「基本〜」は推奨、絶対に守らせたいことは制作担当者の確認や、今後の機能（検証）で扱います。</p>';
+		self::read_meter();
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'ship_content_mcp_save_policies' );
 		echo '<input type="hidden" name="action" value="ship_content_mcp_save_policies">';
@@ -347,6 +349,37 @@ HTML;
 	/**
 	 * 参考の記事（0.9.38）：ほかの会社の良い記事を、このサイトの入力欄の形に整えて入れる。AI は get-reference-articles で、工事の内容に近いものを読む。
 	 */
+	/**
+	 * AI が最初の返事で読む「決まり」の字数のメーター（0.9.57）。制作方針・会社・サイト固有の情報・学んだルールの合計を、目安と並べて出す。
+	 */
+	private static function read_meter(): void {
+		$types  = PostTypes::allowed();
+		$rc     = Policies::read_chars( $types );
+		$lesson = Lessons::select( Lessons::all(), 1 === count( $types ) ? (string) $types[0] : '', Lessons::first_budget( $rc['total'] ) )['chars'];
+		$total  = $rc['total'] + $lesson;
+		$target = Lessons::READ_TARGET;
+		$over   = $total > $target;
+		$parts  = array(
+			array( 'サイト共通の方針', $rc['site'], '#2f6fde' ),
+			array( '会社・サイト固有の情報', $rc['context'], '#6b9cf0' ),
+		);
+		foreach ( $rc['types'] as $name => $n ) {
+			$parts[] = array( '方針（' . $name . '）', $n, '#1a56c4' );
+		}
+		$parts[] = array( '学んだルール', $lesson, '#e0882e' );
+		echo '<div style="background:#fff;border:1px solid #c3c4c7;border-left:4px solid ' . ( $over ? '#d63638' : '#2271b1' ) . ';padding:12px 16px;margin:12px 0">';
+		echo '<p style="margin:0 0 6px"><strong>AI が最初に読む決まりの字数：' . esc_html( number_format( $total ) ) . '字</strong>（目安 ' . esc_html( number_format( $target ) ) . '字まで）' . ( $over ? ' <span style="color:#d63638">目安を超えています。長いと、AI が途中で会話を要約したときに決まりを忘れやすくなります。</span>' : '' ) . '</p>';
+		echo '<div style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:#f0f0f1;max-width:640px">';
+		foreach ( $parts as [ $label, $n, $color ] ) {
+			if ( $n > 0 ) {
+				echo '<div title="' . esc_attr( $label . ' ' . $n . '字' ) . '" style="width:' . esc_attr( (string) min( 100, $n / $target * 100 ) ) . '%;background:' . esc_attr( $color ) . '"></div>';
+			}
+		}
+		echo '</div><p class="description" style="margin:6px 0 0">';
+		echo esc_html( implode( '　', array_map( static fn( $x ) => $x[0] . ' ' . number_format( $x[1] ) . '字', array_filter( $parts, static fn( $x ) => $x[1] > 0 ) ) ) );
+		echo '<br>制作方針の文は切らずに渡します。目安を超えたときは、学んだルールを先に減らします（減らした分は、AI が欄ごとに読むときに渡ります）。このほかに、プラグインの手順・写真の案内が約 ' . esc_html( number_format( (int) ( round( mb_strlen( implode( '', Abilities::STEPS ) ) / 100 ) * 100 ) ) ) . '字あります。</p></div>';
+	}
+
 	/** 学んだルール（0.9.56）：直しの記録・ルールの候補・採用・初期のルールのオン・オフ。 */
 	private static function tab_lessons(): void {
 		$s     = Lessons::get();
@@ -361,10 +394,9 @@ HTML;
 				$examples[ $rid ][] = $l;
 			}
 		}
-		$used = Lessons::active_chars();
 		echo '<h2>学んだルール</h2>';
 		echo '<p style="margin:.4em 0">制作担当者が AI に「ここを直して」と言った直しを、AI が記録します（record-fix）。記録に付いた「どの記事にも使える形の1文」がルールの候補になり、<strong>ここで採用したものだけ</strong>が、次の記事から AI に渡ります。制作方針の文は自動では書き換えません。</p>';
-		echo '<p style="margin:.4em 0">AI には、関係の深いルールから、1回に ' . esc_html( number_format( Lessons::BUDGET_FIRST ) ) . '字（欄ごとに読むときは ' . esc_html( number_format( Lessons::BUDGET_GET ) ) . '字）までを渡します。有効なルールは今 <strong>' . esc_html( number_format( $used ) ) . '字</strong>です。' . ( $used > Lessons::BUDGET_FIRST ? '<span style="color:#b32d2e">最初の返事に入りきらない分は、欄ごとに読むときに渡ります。似たルールはまとめ、効かないルールは止めてください。</span>' : '' ) . '</p>';
+		self::read_meter();
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'ship_content_mcp_save_lessons' );
 		echo '<input type="hidden" name="action" value="ship_content_mcp_save_lessons">';
