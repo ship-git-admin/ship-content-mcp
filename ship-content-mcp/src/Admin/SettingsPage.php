@@ -392,7 +392,7 @@ HTML;
 		echo '<br>制作方針の文は切らずに渡します。目安を超えたときは、学んだルールを先に減らします（減らした分は、AI が欄ごとに読むときに渡ります）。このほかに、プラグインの手順・写真の案内が約 ' . esc_html( number_format( (int) ( round( mb_strlen( implode( '', Abilities::STEPS ) ) / 100 ) * 100 ) ) ) . '字あります。</p></div>';
 	}
 
-	/** 学んだルール（0.9.56）：直しの記録・ルールの候補・採用・初期のルールのオン・オフ。 */
+	/** 学んだルール（0.9.56。0.9.61 から記録したらすぐ有効）：ルールの止める・消す・直す、初期のルールのオン・オフ、直しの記録。 */
 	private static function tab_lessons(): void {
 		$s     = Lessons::get();
 		$all   = Lessons::all();
@@ -407,7 +407,7 @@ HTML;
 			}
 		}
 		echo '<h2>学んだルール</h2>';
-		echo '<p style="margin:.4em 0">制作担当者が AI に「ここを直して」と言った直しを、AI が記録します（record-fix）。記録に付いた「どの記事にも使える形の1文」がルールの候補になり、<strong>ここで採用したものだけ</strong>が、次の記事から AI に渡ります。制作方針の文は自動では書き換えません。</p>';
+		echo '<p style="margin:.4em 0">制作担当者が AI に「ここを直して」と言った直しを、AI が記録します（record-fix）。記録に付いた「どの記事にも使える形の1文」は、<strong>記録したときからルールになり、次の記事から AI に渡ります</strong>（採用の手順はありません）。合わないルールは、下の表で止める・消す・文を直してください。制作方針の文は自動では書き換えません。</p>';
 		self::read_meter();
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'ship_content_mcp_save_lessons' );
@@ -427,25 +427,6 @@ HTML;
 			}
 			return $h;
 		};
-
-		// 候補
-		$cands = array_values( array_filter( $all, static fn( $r ) => 'candidate' === $r['status'] ) );
-		usort( $cands, static fn( $a, $b ) => $b['posts'] <=> $a['posts'] );
-		echo '<h3>候補（' . count( $cands ) . '件）</h3>';
-		if ( array() === $cands ) {
-			echo '<p class="description">候補はまだありません。</p>';
-		} else {
-			echo '<p class="description">採用する前に、会社名・商品名・地名・数字が入っていないか、どの記事にも使える形かを確かめてください。文はここで直してから採用できます。別々の記事で ' . (int) Lessons::RECOMMEND_POSTS . '回以上出た直しには「おすすめ」が付きます。1回だけの直しは、その記事だけの好みのこともあります。</p>';
-			echo '<table class="widefat striped"><thead><tr><th style="width:42%">ルールの文</th><th>種類・関係する欄の言葉</th><th>出た記事</th><th>操作</th></tr></thead><tbody>';
-			foreach ( $cands as $r ) {
-				$id = $r['id'];
-				echo '<tr><td><textarea name="text[' . esc_attr( $id ) . ']" rows="2" class="large-text" maxlength="' . (int) Lessons::RULE_MAX . '">' . esc_textarea( $r['text'] ) . '</textarea>' . $example_html( $examples[ $id ] ?? array() ) . '</td>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 中で無害化
-				echo '<td>' . $kind_select( 'kind[' . $id . ']', $r['kind'] ) . '<br><input type="text" name="fields[' . esc_attr( $id ) . ']" value="' . esc_attr( implode( '、', $r['fields'] ) ) . '" placeholder="例：声、提案（空ならどの欄にも）" style="width:100%;margin-top:4px"></td>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-				echo '<td>' . (int) $r['posts'] . '本' . ( $r['posts'] >= Lessons::RECOMMEND_POSTS ? ' <span style="background:#00a32a;color:#fff;border-radius:3px;padding:1px 6px;font-size:12px">おすすめ</span>' : '' ) . '</td>';
-				echo '<td><button class="button button-primary" name="op" value="approve:' . esc_attr( $id ) . '">採用</button> <button class="button" name="op" value="reject:' . esc_attr( $id ) . '">見送り</button></td></tr>';
-			}
-			echo '</tbody></table>';
-		}
 
 		// 有効・止めたルール
 		$rules = array_values( array_filter( $all, static fn( $r ) => in_array( $r['status'], array( 'active', 'off' ), true ) ) );
@@ -494,7 +475,7 @@ HTML;
 
 		// 足す
 		echo '<h3>ルールを足す</h3>';
-		echo '<p class="description">管理者が直接足すルールです（採用済みで入ります）。どの記事にも使える形の1文で、' . (int) Lessons::RULE_MAX . '字まで。</p>';
+		echo '<p class="description">管理者が直接足すルールです（すぐ有効になります）。どの記事にも使える形の1文で、' . (int) Lessons::RULE_MAX . '字まで。</p>';
 		echo '<textarea name="new_text" rows="2" class="large-text" maxlength="' . (int) Lessons::RULE_MAX . '"></textarea>';
 		echo '<p>' . $kind_select( 'new_kind', 'japanese' ) . ' <input type="text" name="new_fields" placeholder="関係する欄の言葉（例：声、提案）" style="width:280px"> ' . $pt_select( 'new_post_type', $bt[0] ?? ( $allowed[0] ?? '' ) ) . ' <button class="button button-primary" name="op" value="add:new">足す</button></p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 

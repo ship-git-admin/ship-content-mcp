@@ -27,13 +27,13 @@ $r1 = L::record( 'works', 101, 5, array( array( 'field' => 'お客様からの�
 $r2 = L::record( 'works', 102, 5, array( array( 'field' => 'お客様からの声', 'kind' => 'format', 'instruction' => '同じ', 'lesson' => 'お客様の声の後ろに まとめの文を 足さない' ) ) );
 $r3 = L::record( 'works', 102, 5, array( array( 'field' => 'お客様からの声', 'kind' => 'format', 'instruction' => '同じ記事でもう一度', 'same_as' => $r1['recorded'][0]['rule'] ) ) );
 $s  = L::get();
-t( '候補ができる', 's1' === $r1['recorded'][0]['rule'] && 'candidate' === $s['rules'][0]['status'] );
-t( '同じ文は同じ候補', 's1' === $r2['recorded'][0]['rule'] && 1 === count( $s['rules'] ) );
+t( '記録したらすぐ有効なルールになる（0.9.61）', 's1' === $r1['recorded'][0]['rule'] && 'active' === $s['rules'][0]['status'] );
+t( '同じ文は同じルール', 's1' === $r2['recorded'][0]['rule'] && 1 === count( $s['rules'] ) );
 t( '記事の数は別々の記事で数える', array( 101, 102 ) === $s['rules'][0]['posts'], json_encode( $s['rules'][0]['posts'] ) );
 t( '記録は3件', 3 === count( $s['log'] ) && 'あ。い。' === $s['log'][0]['after'] && 'あ。い。' === $s['log'][0]['before'] );
-t( '候補はまだ AI に渡らない', ! in_array( 's1', array_column( L::for_ai( 'works', L::BUDGET_GET )['rules'], 'id' ), true ) );
+t( '記録したルールはすぐ AI に渡る', in_array( 's1', array_column( L::for_ai( 'works', L::BUDGET_GET )['rules'], 'id' ), true ) );
 
-// 初期のルールに同じ趣旨（same_as）：記録だけ（候補は増えない）
+// 初期のルールに同じ趣旨（same_as）：記録だけ（ルールは増えない）
 $r4 = L::record( 'works', 103, 5, array( array( 'field' => 'ご提案内容', 'kind' => 'japanese', 'instruction' => '報告の口調', 'same_as' => 'b12' ) ) );
 t( '初期のルールに数える', 'b12' === $r4['recorded'][0]['rule'] && 1 === count( L::get()['rules'] ) );
 
@@ -41,10 +41,10 @@ t( '初期のルールに数える', 'b12' === $r4['recorded'][0]['rule'] && 1 =
 $r5 = L::record( 'works', 104, 5, array( array( 'field' => 'タイトル', 'kind' => 'japanese', 'instruction' => 'x', 'lesson' => 'タイトルは32字にする。' ) ) );
 t( '数字の知らせ', 1 === count( $r5['warnings'] ) );
 
-// 採用すると渡り、文は直してから採用できる。初期のルールの文は書き換えない
-L::act( 's1', 'approve', 1, 'お客様の声の後ろに、まとめの文を足さない（言葉はそのまま）。', null, array( '声' ) );
+// 文を直せる。初期のルールの文は書き換えない
+L::act( 's1', 'edit', 1, 'お客様の声の後ろに、まとめの文を足さない（言葉はそのまま）。', null, array( '声' ) );
 $voice = L::for_ai( 'works', L::BUDGET_GET, 'お客様からの声' );
-t( '採用したルールが先に渡る', 's1' === $voice['rules'][0]['id'] && false !== mb_strpos( $voice['rules'][0]['text'], '言葉はそのまま' ) );
+t( '直したルールが先に渡る', 's1' === $voice['rules'][0]['id'] && false !== mb_strpos( $voice['rules'][0]['text'], '言葉はそのまま' ) );
 t( '初期のルールの文は書き換えない', false === L::act( 'b04', 'edit', 1, '別の文' ) && L::BUILTIN['b04']['text'] === array_values( array_filter( L::all(), fn( $r ) => 'b04' === $r['id'] ) )[0]['text'] );
 L::act( 'b04', 'off', 1 );
 t( '止めた初期のルールは渡らない', ! in_array( 'b04', array_column( L::for_ai( 'works', L::BUDGET_GET )['rules'], 'id' ), true ) );
@@ -115,6 +115,10 @@ $pick = static fn( $pt ) => array_column( L::select( L::merge_rules( array(), L:
 t( '足したルールはその投稿タイプにだけ', in_array( $m1, $pick( 'menu' ), true ) && ! in_array( $m1, $pick( 'works' ), true ) );
 t( 'すべての投稿タイプ（空）はどれにも', in_array( $m2, $pick( 'menu' ), true ) && in_array( $m2, $pick( 'works' ), true ) );
 t( '当てる投稿タイプを変えられる', L::set_post_type( $m1, 'works' ) && in_array( $m1, $pick( 'works' ), true ) && ! in_array( $m1, $pick( 'menu' ), true ) && ! L::set_post_type( $m1, 'works' ) && ! L::set_post_type( 'b01', 'menu' ) );
+
+// 0.9.60 までの「候補」は有効として扱う
+$GLOBALS['opt'] = array( L::OPTION => array( 'rules' => array( array( 'id' => 's1', 'text' => '古い候補のルール。', 'kind' => 'format', 'post_type' => 'works', 'status' => 'candidate' ) ) ) );
+t( '古い候補は有効として渡る', in_array( 's1', array_column( L::for_ai( 'works', L::BUDGET_GET )['rules'], 'id' ), true ) );
 
 echo "OK $ok / NG $ng\n";
 exit( $ng > 0 ? 1 : 0 );

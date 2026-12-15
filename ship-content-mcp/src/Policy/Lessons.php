@@ -3,10 +3,11 @@
  * 直しの記録と、そこから学んだルール（0.9.56）。
  *
  * 制作担当者が AI に「ここを直して」と言った直しを、AI が record-fix で記録する。記録に付いた「どの記事にも使える形の1文」
- * （lesson）は、ルールの候補になる。サイト管理者が管理画面で採用したものだけが、次の記事から AI に渡る。
+ * （lesson）は、記録したときからルールとして有効になり、次の記事から AI に渡る（0.9.61。0.9.60 までは管理者の採用が要った）。
+ * 合わないルールは、管理画面で止める・消す・文を直す。
  *
  * - 毎回、方針（制作方針の文）を自動で書き換えない。書き換えが重なると方針が膨らみ、決まり同士がぶつかり、1件の好みが
- *   全部の記事の決まりになるため（2026-11〜12 の試験で実際に起きた）。採用は人が決める。
+ *   全部の記事の決まりになるため（2026-11〜12 の試験で実際に起きた）。方針の文は人が直す（update-policy も人の指示のときだけ）。
  * - AI に渡すのは、関係のあるルールだけを、字数の上限（BUDGET_*）の中で。全部を毎回読ませると、方針の大事な行が埋もれる。
  * - 初期のルール（BUILTIN）は、プラグインに入れた汎用のルール。文はサイトで書き換えられない（オン・オフだけ）。
  *   どのサイトでも同じ文にして、プラグインの更新で直していけるようにするため。サイトで足したルールは書き換えられる。
@@ -27,13 +28,13 @@ final class Lessons {
 
 	/** 1つのルールの文の上限（字）。 */
 	public const RULE_MAX = 120;
-	/** サイトのルール（候補・採用・止めた）の数の上限。見送ったものは数えない。 */
+	/** サイトのルール（有効・止めた）の数の上限。見送ったものは数えない。 */
 	public const MAX_SITE_RULES = 60;
 	/** 直しの記録を残す数（古いものから消す）。 */
 	public const LOG_MAX = 300;
 	/** 1回の record-fix で送れる直しの数。 */
 	public const FIXES_MAX = 20;
-	/** 採用をすすめる、候補の記事の数（別々の記事で、この数以上出た直し）。 */
+	/** 別々の記事で、この数以上出た直し（管理画面で「よく出る」と示す）。 */
 	public const RECOMMEND_POSTS = 2;
 
 	/** AI に1回で渡すルールの字数の上限（最初の list-post-types・review-draft・get-learned-rules）。 */
@@ -61,7 +62,7 @@ final class Lessons {
 	);
 
 	/** AI への注意（ルールを渡す返事の notice）。 */
-	public const NOTICE = 'これまでの直しから決めた注意です（サイト管理者が採用したもの）。記事を書く・直すときに守ってください。制作方針と食い違うときは制作方針に従います。制作担当者に言われて直したら、record-fix で記録してください。';
+	public const NOTICE = 'これまでの制作担当者の直しから記録した注意です。記事を書く・直すときに守ってください。制作方針と食い違うときは制作方針に従います。制作担当者に言われて直したら、record-fix で記録してください。';
 
 	/**
 	 * 初期のルール（汎用。会社名・商品名・地名・数字を入れない）。文はサイトで書き換えない（オン・オフだけ）。
@@ -175,7 +176,8 @@ final class Lessons {
 				'kind'      => isset( self::KINDS[ $r['kind'] ?? '' ] ) ? (string) $r['kind'] : 'other',
 				'fields'    => array_values( array_map( 'strval', is_array( $r['fields'] ?? null ) ? $r['fields'] : array() ) ),
 				'post_type' => (string) ( $r['post_type'] ?? '' ),
-				'status'    => (string) ( $r['status'] ?? 'candidate' ),
+				// 0.9.60 までの「候補」は、記録したときから有効にする形に合わせて有効として扱う（0.9.61）。
+				'status'    => 'candidate' === (string) ( $r['status'] ?? 'active' ) ? 'active' : (string) ( $r['status'] ?? 'active' ),
 				'origin'    => (string) ( $r['origin'] ?? 'ai' ),
 				'posts'     => count( is_array( $r['posts'] ?? null ) ? $r['posts'] : array() ),
 			);
@@ -413,7 +415,7 @@ final class Lessons {
 				if ( '' === $rule_id ) {
 					$open = count( array_filter( $s['rules'], static fn( $r ) => 'rejected' !== ( $r['status'] ?? '' ) ) );
 					if ( $open >= self::MAX_SITE_RULES ) {
-						$warnings[] = 'ルールの候補が上限（' . self::MAX_SITE_RULES . '件）に達しているので、lesson は候補にしませんでした（直しは記録しました）。サイト管理者に、候補の整理を頼んでください。';
+						$warnings[] = 'ルールが上限（' . self::MAX_SITE_RULES . '件）に達しているので、lesson はルールにしませんでした（直しは記録しました）。サイト管理者に、古いルールの整理（止める・消す）を頼んでください。';
 					} else {
 						$rule_id      = 's' . $s['next_rule']++;
 						$s['rules'][] = array(
@@ -422,12 +424,12 @@ final class Lessons {
 							'kind'       => $kind,
 							'fields'     => array(),
 							'post_type'  => $post_type,
-							'status'     => 'candidate',
+							'status'     => 'active',
 							'origin'     => 'ai',
 							'posts'      => array(),
 							'created'    => $now,
-							'decided'    => 0,
-							'decided_by' => 0,
+							'decided'    => $now,
+							'decided_by' => $user_id,
 						);
 						$rules = self::merge_rules( $s['off'], $s['rules'] );
 						$ids[] = $rule_id;
@@ -437,7 +439,7 @@ final class Lessons {
 					$warnings[] = 'lesson「' . mb_substr( $lesson, 0, 30 ) . '…」に数字があります。どの記事にも使える形（会社名・商品名・地名・数字なし）か見直してください。';
 				}
 			}
-			// サイトのルールなら、この記事を数える（別々の記事の数で、採用をすすめる）。
+			// サイトのルールなら、この記事を数える（別々の記事の数。よく出る直しを管理画面で示す）。
 			if ( '' !== $rule_id ) {
 				foreach ( $s['rules'] as $k => $r ) {
 					if ( ( $r['id'] ?? '' ) === $rule_id ) {
