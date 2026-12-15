@@ -98,5 +98,14 @@ t( '入りきらない2本目からは返さず番号を知らせる', 2 === cou
 $len3 = array_sum( array_map( fn( $f ) => mb_strlen( $f['name'] ) + mb_strlen( $f['text'] ), $o3[0]['fields'] ) );
 t( '1本目が長すぎるときは欄の途中で切る', 1 === count( $o3 ) && $len3 <= 9000 + 20 && false !== mb_strpos( $n3, '切りました' ), (string) $len3 );
 
+
+// 初期のルールを当てる投稿タイプ（0.9.58）
+$rs = L::merge_rules( array(), array( array( 'id' => 's9', 'text' => 'メニューだけのルール', 'kind' => 'other', 'post_type' => 'menu', 'status' => 'active' ) ), array( 'works' ) );
+$menu = array_column( L::select( $rs, 'menu', 100000 )['rules'], 'id' );
+$works = array_column( L::select( $rs, 'works', 100000 )['rules'], 'id' );
+t( 'メニューには初期のルールを当てない', array( 's9' ) === $menu, implode( ',', $menu ) );
+t( '施工事例には初期のルールを当てる', in_array( 'b01', $works, true ) && ! in_array( 's9', $works, true ) );
+t( '投稿タイプ未定なら初期のルールは渡さない', ! in_array( 'b01', array_column( L::select( $rs, '', 100000 )['rules'], 'id' ), true ) );
+
 echo "OK $ok / NG $ng\n";
 exit( $ng > 0 ? 1 : 0 );

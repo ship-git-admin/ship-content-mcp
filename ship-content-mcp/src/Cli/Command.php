@@ -1042,6 +1042,18 @@ final class Command {
 			'policy ' . $t_rc['total'] . ' / lessons ' . Lessons::first_budget( $t_rc['total'] )
 		);
 
+		// --- 投稿タイプが2つ以上のとき（0.9.58） ---
+		$t_cs = Abilities::creation_policy( true );
+		$t_cn = Abilities::creation_policy( false );
+		$t_mr = Lessons::merge_rules( array(), array(), array( 'works' ) );
+		$this->check(
+			'T87 投稿タイプが2つ以上なら最初の返事に投稿タイプごとの方針の中身を入れない・初期のルールは選んだ投稿タイプにだけ（0.9.58）',
+			( array() === (array) $t_cn['type_policies'] || array() === (array) $t_cs['type_policies'] )
+			&& ( array() === (array) $t_cn['type_policies'] || isset( $t_cs['type_policy_chars'] ) )
+			&& array() === Lessons::select( $t_mr, 'menu', 100000 )['rules'] && array() !== Lessons::select( $t_mr, 'works', 100000 )['rules'],
+			'types ' . implode( ',', array_keys( (array) $t_cn['type_policies'] ) )
+		);
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

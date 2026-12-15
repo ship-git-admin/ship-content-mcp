@@ -138,7 +138,7 @@ $check(
 );
 $check(
 	'制作方針は最初のツール（list-post-types）の返事に入り、保存の前後の返事に今の版が付く（0.9.10）',
-	str_contains( $abil_src, "'creation_policy' => self::creation_policy()," ) && str_contains( $abil_src, "'type_policies' => (object) \$types," ) && 3 === substr_count( $abil_src, 'self::with_policy_version( ' )
+	str_contains( $abil_src, "'creation_policy' => self::creation_policy( '' === \$one )," ) && str_contains( $abil_src, "'type_policies' => (object) \$types," ) && 3 === substr_count( $abil_src, 'self::with_policy_version( ' )
 	&& str_contains( $steps, 'data.creation_policy' ) && str_contains( $abil_src, "\$out['meta']['policy_version'] = Policies::version();" ) && str_contains( $ins, '最初に list-post-types を呼ぶ（制作方針' )
 );
 $check(

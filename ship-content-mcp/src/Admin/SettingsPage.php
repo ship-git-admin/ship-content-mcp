@@ -355,7 +355,13 @@ HTML;
 	private static function read_meter(): void {
 		$types  = PostTypes::allowed();
 		$rc     = Policies::read_chars( $types );
-		$lesson = Lessons::select( Lessons::all(), 1 === count( $types ) ? (string) $types[0] : '', Lessons::first_budget( $rc['total'] ) )['chars'];
+		// 投稿タイプが2つ以上なら、AI が読むのはサイト共通と、書く投稿タイプ1つの方針だけ（0.9.58）。一番長い投稿タイプで数える。
+		if ( count( $rc['types'] ) > 1 ) {
+			$big         = array_search( max( $rc['types'] ), $rc['types'], true );
+			$rc['types'] = array( $big => $rc['types'][ $big ] );
+			$rc['total'] = $rc['site'] + $rc['context'] + $rc['types'][ $big ];
+		}
+		$lesson = Lessons::select( Lessons::all(), 1 === count( $rc['types'] ) ? (string) array_key_first( $rc['types'] ) : ( 1 === count( $types ) ? (string) $types[0] : '' ), Lessons::first_budget( $rc['total'] ) )['chars'];
 		$total  = $rc['total'] + $lesson;
 		$target = Lessons::READ_TARGET;
 		$over   = $total > $target;
@@ -439,6 +445,15 @@ HTML;
 		$rules = array_values( array_filter( $all, static fn( $r ) => in_array( $r['status'], array( 'active', 'off' ), true ) ) );
 		echo '<h3>ルール（' . count( array_filter( $rules, static fn( $r ) => 'active' === $r['status'] ) ) . '件が有効）</h3>';
 		echo '<p class="description">「初期」はプラグインに入っている汎用のルールで、文は書き換えられません（どのサイトでも同じ文にし、プラグインの更新で直すため）。このサイトに合わないときは止めてください。このサイトで足したルールは、文を直せます。</p>';
+		// 初期のルールを当てる投稿タイプ（0.9.58）。初期のルールは施工事例の記事向けなので、メニューなどには当てない。
+		$allowed = PostTypes::allowed();
+		$bt      = Lessons::builtin_types( $allowed );
+		echo '<p><strong>「初期」のルールを当てる投稿タイプ：</strong>';
+		foreach ( $allowed as $name ) {
+			$obj = get_post_type_object( $name );
+			echo '<label style="margin-right:12px"><input type="checkbox" name="builtin_types[]" value="' . esc_attr( $name ) . '"' . checked( in_array( $name, $bt, true ), true, false ) . '> ' . esc_html( ( $obj ? $obj->label : $name ) . '（' . $name . '）' ) . '</label>';
+		}
+		echo '<button class="button" name="op" value="types:save">保存</button><br><span class="description">初期のルールは施工事例の記事向けです。メニュー・ブログなど、ほかの投稿タイプには当てないでください。このサイトで足したルールは、記録された投稿タイプにだけ当たります。</span></p>';
 		echo '<table class="widefat striped"><thead><tr><th style="width:50%">ルールの文</th><th>種類</th><th>状態</th><th>操作</th></tr></thead><tbody>';
 		foreach ( $rules as $r ) {
 			$id      = $r['id'];
@@ -890,6 +905,10 @@ HTML;
 				'',
 				$user
 			);
+		} elseif ( 'types' === $action ) {
+			$sel = isset( $_POST['builtin_types'] ) && is_array( $_POST['builtin_types'] ) ? array_map( 'sanitize_key', wp_unslash( $_POST['builtin_types'] ) ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			Lessons::set_builtin_types( array_values( array_intersect( $sel, PostTypes::allowed() ) ) );
+			$changed = true;
 		} elseif ( 'clear_log' === $action ) {
 			Lessons::clear_log();
 			$changed = true;

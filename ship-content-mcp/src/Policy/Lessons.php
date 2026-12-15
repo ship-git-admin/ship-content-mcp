@@ -106,7 +106,37 @@ final class Lessons {
 			'log'       => array_values( array_filter( is_array( $s['log'] ?? null ) ? $s['log'] : array(), 'is_array' ) ),
 			'next_rule' => max( 1, (int) ( $s['next_rule'] ?? 1 ) ),
 			'next_log'  => max( 1, (int) ( $s['next_log'] ?? 1 ) ),
+			// 初期のルールを当てる投稿タイプ（0.9.58）。null は「まだ選んでいない」＝ DEFAULT_BUILTIN_TYPES。
+			'builtin_types' => is_array( $s['builtin_types'] ?? null ) ? array_values( array_map( 'strval', $s['builtin_types'] ) ) : null,
 		);
+	}
+
+	/** 初期のルール（施工事例の記事向け）を、管理者が選ぶ前に当てる投稿タイプ（0.9.58）。 */
+	public const DEFAULT_BUILTIN_TYPES = array( 'works' );
+
+	/**
+	 * 初期のルールを当てる投稿タイプ。
+	 *
+	 * @param list<string> $allowed AI が使える投稿タイプ
+	 * @return list<string>
+	 */
+	public static function builtin_types( array $allowed ): array {
+		$chosen = self::get()['builtin_types'];
+		if ( null === $chosen ) {
+			$chosen = array_values( array_intersect( self::DEFAULT_BUILTIN_TYPES, $allowed ) );
+			// 使える投稿タイプが1つだけなら、それに当てる（サイトによって施工事例の投稿タイプの名前が違うため）。
+			if ( array() === $chosen && 1 === count( $allowed ) ) {
+				$chosen = $allowed;
+			}
+		}
+		return array_values( array_intersect( $chosen, $allowed ) );
+	}
+
+	/** @param list<string> $types */
+	public static function set_builtin_types( array $types ): void {
+		$s                  = self::get();
+		$s['builtin_types'] = array_values( array_unique( array_map( 'sanitize_key', $types ) ) );
+		self::put( $s );
 	}
 
 	/** @param array<string,mixed> $s */
@@ -122,7 +152,7 @@ final class Lessons {
 	 * @param list<array<string,mixed>>  $site  サイトのルール
 	 * @return list<array{id:string,text:string,kind:string,fields:list<string>,post_type:string,status:string,origin:string,posts:int}>
 	 */
-	public static function merge_rules( array $off, array $site ): array {
+	public static function merge_rules( array $off, array $site, ?array $builtin_types = null ): array {
 		$out = array();
 		foreach ( self::BUILTIN as $id => $r ) {
 			$out[] = array(
@@ -131,6 +161,8 @@ final class Lessons {
 				'kind'      => $r['kind'],
 				'fields'    => $r['fields'],
 				'post_type' => '',
+				// 初期のルールを当てる投稿タイプ（0.9.58。null はどれにも）。
+				'types'     => $builtin_types,
 				'status'    => in_array( $id, $off, true ) ? 'off' : 'active',
 				'origin'    => 'builtin',
 				'posts'     => 0,
@@ -154,7 +186,7 @@ final class Lessons {
 	/** @return list<array<string,mixed>> 全部のルール（初期・サイト）。 */
 	public static function all(): array {
 		$s = self::get();
-		return self::merge_rules( $s['off'], $s['rules'] );
+		return self::merge_rules( $s['off'], $s['rules'], function_exists( 'get_post_types' ) ? self::builtin_types( \ShipContentMcp\Content\PostTypes::allowed() ) : null );
 	}
 
 	/**
@@ -172,6 +204,9 @@ final class Lessons {
 				continue;
 			}
 			if ( '' !== $r['post_type'] && '' !== $post_type && $r['post_type'] !== $post_type ) {
+				continue;
+			}
+			if ( is_array( $r['types'] ?? null ) && ( '' === $post_type || ! in_array( $post_type, $r['types'], true ) ) ) {
 				continue;
 			}
 			if ( '' !== $kind && $r['kind'] !== $kind ) {
