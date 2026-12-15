@@ -107,5 +107,14 @@ t( 'メニューには初期のルールを当てない', array( 's9' ) === $men
 t( '施工事例には初期のルールを当てる', in_array( 'b01', $works, true ) && ! in_array( 's9', $works, true ) );
 t( '投稿タイプ未定なら初期のルールは渡さない', ! in_array( 'b01', array_column( L::select( $rs, '', 100000 )['rules'], 'id' ), true ) );
 
+// 管理者が足すルールにも投稿タイプ（0.9.60）。あとから変えられる
+$GLOBALS['opt'] = array();
+$m1 = L::add( 'メニューの説明は3行までにする。', 'format', array(), 'menu', 1 );
+$m2 = L::add( 'どの記事も見出しを短くする。', 'format', array(), '', 1 );
+$pick = static fn( $pt ) => array_column( L::select( L::merge_rules( array(), L::get()['rules'], array( 'works' ) ), $pt, 100000 )['rules'], 'id' );
+t( '足したルールはその投稿タイプにだけ', in_array( $m1, $pick( 'menu' ), true ) && ! in_array( $m1, $pick( 'works' ), true ) );
+t( 'すべての投稿タイプ（空）はどれにも', in_array( $m2, $pick( 'menu' ), true ) && in_array( $m2, $pick( 'works' ), true ) );
+t( '当てる投稿タイプを変えられる', L::set_post_type( $m1, 'works' ) && in_array( $m1, $pick( 'works' ), true ) && ! in_array( $m1, $pick( 'menu' ), true ) && ! L::set_post_type( $m1, 'works' ) && ! L::set_post_type( 'b01', 'menu' ) );
+
 echo "OK $ok / NG $ng\n";
 exit( $ng > 0 ? 1 : 0 );

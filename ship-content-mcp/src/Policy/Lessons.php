@@ -544,6 +544,25 @@ final class Lessons {
 		return $id;
 	}
 
+	/**
+	 * サイトのルールを当てる投稿タイプを変える（0.9.60）。空はすべての投稿タイプ。初期のルールは変えない（当てる投稿タイプは set_builtin_types）。
+	 */
+	public static function set_post_type( string $id, string $post_type ): bool {
+		$s = self::get();
+		foreach ( $s['rules'] as $i => $r ) {
+			if ( $r['id'] === $id ) {
+				$pt = sanitize_key( $post_type );
+				if ( $pt === (string) ( $r['post_type'] ?? '' ) ) {
+					return false;
+				}
+				$s['rules'][ $i ]['post_type'] = $pt;
+				self::put( $s );
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** 直しの記録を消す（ルールは残す）。 */
 	public static function clear_log(): void {
 		$s        = self::get();

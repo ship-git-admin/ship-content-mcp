@@ -459,8 +459,19 @@ HTML;
 			$obj = get_post_type_object( $name );
 			echo '<label style="margin-right:12px"><input type="checkbox" name="builtin_types[]" value="' . esc_attr( $name ) . '"' . checked( in_array( $name, $bt, true ), true, false ) . '> ' . esc_html( ( $obj ? $obj->label : $name ) . '（' . $name . '）' ) . '</label>';
 		}
-		echo '<button class="button" name="op" value="types:save">保存</button><br><span class="description">初期のルールは施工事例の記事向けです。メニュー・ブログなど、ほかの投稿タイプには当てないでください。このサイトで足したルールは、記録された投稿タイプにだけ当たります。</span></p>';
-		echo '<table class="widefat striped"><thead><tr><th style="width:50%">ルールの文</th><th>種類</th><th>状態</th><th>操作</th></tr></thead><tbody>';
+		echo '<button class="button" name="op" value="types:save">保存</button><br><span class="description">初期のルールは施工事例の記事向けです。メニュー・ブログなど、ほかの投稿タイプには当てないでください。このサイトのルールは、表の「当てる投稿タイプ」にだけ当たります（記録された直しから採用したものは、その記事の投稿タイプ）。</span></p>';
+		$pt_select = static function ( string $name, string $current ) use ( $allowed ): string {
+			$h = '<select name="' . esc_attr( $name ) . '"><option value=""' . selected( $current, '', false ) . '>すべての投稿タイプ</option>';
+			foreach ( $allowed as $pt ) {
+				$obj = get_post_type_object( $pt );
+				$h  .= '<option value="' . esc_attr( $pt ) . '"' . selected( $current, $pt, false ) . '>' . esc_html( ( $obj ? $obj->label : $pt ) . '（' . $pt . '）' ) . '</option>';
+			}
+			if ( '' !== $current && ! in_array( $current, $allowed, true ) ) {
+				$h .= '<option value="' . esc_attr( $current ) . '" selected>' . esc_html( $current . '（今は使っていない）' ) . '</option>';
+			}
+			return $h . '</select>';
+		};
+		echo '<table class="widefat striped"><thead><tr><th style="width:50%">ルールの文</th><th>種類・当てる投稿タイプ</th><th>状態</th><th>操作</th></tr></thead><tbody>';
 		foreach ( $rules as $r ) {
 			$id      = $r['id'];
 			$builtin = 'builtin' === $r['origin'];
@@ -471,11 +482,11 @@ HTML;
 			} else {
 				echo '<textarea name="text[' . esc_attr( $id ) . ']" rows="2" class="large-text" maxlength="' . (int) Lessons::RULE_MAX . '">' . esc_textarea( $r['text'] ) . '</textarea>' . $example_html( $examples[ $id ] ?? array() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			}
-			echo '</td><td>' . esc_html( $kinds[ $r['kind'] ] ?? $r['kind'] ) . ( '' !== $r['post_type'] ? '<br><span class="description">' . esc_html( $r['post_type'] ) . '</span>' : '' ) . ( $r['posts'] > 0 ? '<br><span class="description">出た記事 ' . (int) $r['posts'] . '本</span>' : '' ) . '</td>';
+			echo '</td><td>' . esc_html( $kinds[ $r['kind'] ] ?? $r['kind'] ) . '<br>' . ( $builtin ? '<span class="description">' . esc_html( implode( '・', $bt ) ?: '（どれにも当てない）' ) . '</span>' : $pt_select( 'ptype[' . $id . ']', (string) $r['post_type'] ) ) . ( $r['posts'] > 0 ? '<br><span class="description">出た記事 ' . (int) $r['posts'] . '本</span>' : '' ) . '</td>';
 			echo '<td>' . ( $on ? '有効' : '止めている' ) . '</td><td>';
 			echo '<button class="button" name="op" value="' . ( $on ? 'off' : 'on' ) . ':' . esc_attr( $id ) . '">' . ( $on ? '止める' : '有効にする' ) . '</button>';
 			if ( ! $builtin ) {
-				echo ' <button class="button" name="op" value="edit:' . esc_attr( $id ) . '">文を保存</button> <button class="button-link-delete" name="op" value="delete:' . esc_attr( $id ) . '" onclick="return confirm(\'このルールを消します。よろしいですか？\')">消す</button>';
+				echo ' <button class="button" name="op" value="edit:' . esc_attr( $id ) . '">文と投稿タイプを保存</button> <button class="button-link-delete" name="op" value="delete:' . esc_attr( $id ) . '" onclick="return confirm(\'このルールを消します。よろしいですか？\')">消す</button>';
 			}
 			echo '</td></tr>';
 		}
@@ -485,7 +496,7 @@ HTML;
 		echo '<h3>ルールを足す</h3>';
 		echo '<p class="description">管理者が直接足すルールです（採用済みで入ります）。どの記事にも使える形の1文で、' . (int) Lessons::RULE_MAX . '字まで。</p>';
 		echo '<textarea name="new_text" rows="2" class="large-text" maxlength="' . (int) Lessons::RULE_MAX . '"></textarea>';
-		echo '<p>' . $kind_select( 'new_kind', 'japanese' ) . ' <input type="text" name="new_fields" placeholder="関係する欄の言葉（例：声、提案）" style="width:280px"> <button class="button button-primary" name="op" value="add:new">足す</button></p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		echo '<p>' . $kind_select( 'new_kind', 'japanese' ) . ' <input type="text" name="new_fields" placeholder="関係する欄の言葉（例：声、提案）" style="width:280px"> ' . $pt_select( 'new_post_type', $bt[0] ?? ( $allowed[0] ?? '' ) ) . ' <button class="button button-primary" name="op" value="add:new">足す</button></p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 
 		// 記録
 		echo '<h3>直しの記録（新しい順に50件まで。全部で' . count( $logs ) . '件・' . (int) Lessons::LOG_MAX . '件まで残す）</h3>';
@@ -909,7 +920,7 @@ HTML;
 				isset( $_POST['new_text'] ) ? (string) wp_unslash( $_POST['new_text'] ) : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 				isset( $_POST['new_kind'] ) ? sanitize_key( wp_unslash( $_POST['new_kind'] ) ) : 'other',
 				$split( isset( $_POST['new_fields'] ) ? (string) wp_unslash( $_POST['new_fields'] ) : '' ), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-				'',
+				isset( $_POST['new_post_type'] ) ? sanitize_key( wp_unslash( $_POST['new_post_type'] ) ) : '',
 				$user
 			);
 		} elseif ( 'types' === $action ) {
@@ -928,6 +939,10 @@ HTML;
 				isset( $kinds[ $id ] ) ? sanitize_key( (string) $kinds[ $id ] ) : null,
 				isset( $fields[ $id ] ) ? $split( $fields[ $id ] ) : null
 			);
+			$ptypes = isset( $_POST['ptype'] ) && is_array( $_POST['ptype'] ) ? wp_unslash( $_POST['ptype'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			if ( 'edit' === $action && 's' === $id[0] && is_string( $ptypes[ $id ] ?? null ) ) {
+				$changed = Lessons::set_post_type( $id, $ptypes[ $id ] ) || $changed;
+			}
 		}
 		if ( $changed ) {
 			AuditLog::write( 'admin', 'ok', '', 'lessons ' . $action . ' ' . $id );
