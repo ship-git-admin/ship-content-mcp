@@ -1054,6 +1054,27 @@ final class Command {
 			'types ' . implode( ',', array_keys( (array) $t_cn['type_policies'] ) )
 		);
 
+		// --- 制作方針を行ごとに直す（0.9.59）：1回目は保存しない・印が合わなければ保存しない ---
+		$t_v0 = Policies::version();
+		$t_pe = '';
+		$t_dr = array();
+		try {
+			$t_dr = Abilities::update_policy( array( 'scope' => 'site_context', 'request' => '自己テスト', 'changes' => array( array( 'op' => 'add', 'text' => '【自己テスト】この行は保存されない' ) ) ) );
+			try {
+				Abilities::update_policy( array( 'scope' => 'site_context', 'request' => '自己テスト', 'changes' => array( array( 'op' => 'add', 'text' => '【自己テスト】この行は保存されない' ) ), 'confirm_token' => '0000000000000000' ) );
+			} catch ( DomainError $e ) {
+				$t_pe = $e->error_code();
+			}
+		} catch ( DomainError $e ) {
+			$t_pe = $e->error_code();
+		}
+		$this->check(
+			'T88 update-policy：1回目は差分だけ返して保存しない・確認の印が違えば保存しない（0.9.59）',
+			in_array( Abilities::UPDATE_POLICY, Abilities::TOOLS, true ) && $t_v0 === Policies::version()
+			&& ( ( false === ( $t_dr['data']['saved'] ?? null ) && 16 === strlen( (string) ( $t_dr['data']['confirm_token'] ?? '' ) ) && 'POLICY-004' === $t_pe ) || ( 'off' === Settings::get()['ai_policy_edit'] && 'POLICY-003' === $t_pe ) ),
+			'mode ' . Settings::get()['ai_policy_edit'] . ' / ' . $t_pe
+		);
+
 		// --- IP ---
 		$this->check( 'T50 IP の判定', IpRules::allowed( '192.0.2.10', array( '192.0.2.0/24' ) ) && ! IpRules::allowed( '198.51.100.1', array( '192.0.2.0/24' ) ) && IpRules::allowed( '2001:db8::1', array( '2001:db8::/32' ) ) && IpRules::allowed( '203.0.113.5', array() ) && ! IpRules::is_valid_entry( '1.2.3.4/33' ) );
 

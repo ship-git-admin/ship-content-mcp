@@ -257,6 +257,12 @@ HTML;
 		echo '<tr><th scope="row"><label for="scm-max">写真の上限</label></th><td><input id="scm-max" type="number" name="media_max_mb" min="1" max="100" value="' . esc_attr( (string) $s['media_max_mb'] ) . '" class="small-text"> MB<p class="description">写真は JPEG・PNG・WebP だけ受け付けます（URL からの取得はしません）。</p></td></tr>';
 		self::checkbox_row( 'structure_strict', '入力欄が変わったら書き込みを止める', $s['structure_strict'], '「試験合格」「稼働」の投稿タイプで、ACF の入力欄の構造が、確かめた後に変わったら、確かめ直すまで AI の書き込みを止めます。切（初期）なら止めずに、AI と「診断」に知らせます（AI は保存のたびに今の構造で確かめるので、形の合わない値は入りません）。' );
 		self::checkbox_row( 'allow_add_terms', 'AI が分類の語を足せる', $s['allow_add_terms'], '記事に合う分類の語（エリアの地名など）がないとき、AI が語を足せます（見出しになる親の語も）。同じ語は作らず、似た語があれば AI が制作担当者に確かめます。公開されない分類（システムタグなど）には足しません。テーマによっては、記事が公開される前でもサイトの絞り込みに出ます（親の語は特に）。' );
+		$mode = (string) ( $s['ai_policy_edit'] ?? 'types' );
+		echo '<tr><th scope="row">AI が制作方針を直せる場所</th><td><select name="ai_policy_edit">';
+		foreach ( array( 'off' => '直せない（管理画面だけ）', 'types' => '会社・サイト固有の情報と、投稿タイプごとの方針', 'all' => '上に加えて、サイト共通の方針も' ) as $v => $l ) {
+			echo '<option value="' . esc_attr( $v ) . '"' . selected( $mode, $v, false ) . '>' . esc_html( $l ) . '</option>';
+		}
+		echo '</select><p class="description">' . esc_html( '制作担当者がチャットで「方針もこう変えて」と頼んだときだけ、AI が方針を行ごとに直します。AI は先に変わる行の前と後を見せ、制作担当者が「それで」と言ってから保存します。保存すると版が上がり、前の文は制作方針のタブの「変更の履歴」に残ります（戻すときは、そこから写して保存してください）。' ) . '</p></td></tr>';
 		self::added_terms_row();
 		self::checkbox_row( 'strip_metadata', '写真の位置情報などを消す', $s['strip_metadata'], '撮影場所（GPS）・カメラの情報などのメタデータを、登録の前に消します（向きは写真に反映してから消します）。お客様の住所が分かってしまうのを防ぐため、有効のままにしてください。' );
 		echo '<tr><th scope="row">メディアの公開範囲</th><td><p class="description" style="color:#b32d2e">' . esc_html( \ShipContentMcp\Media\UploadService::PUBLIC_NOTICE ) . '</p></td></tr>';
@@ -817,6 +823,7 @@ HTML;
 		foreach ( array( 'enabled', 'disable_default_server', 'reject_privileged', 'token_http', 'strip_metadata', 'structure_strict', 'allow_add_terms' ) as $k ) {
 			$in[ $k ] = ! empty( $_POST[ $k ] );
 		}
+		$in['ai_policy_edit'] = isset( $_POST['ai_policy_edit'] ) ? sanitize_key( wp_unslash( $_POST['ai_policy_edit'] ) ) : 'types';
 		$in['media_max_mb'] = isset( $_POST['media_max_mb'] ) ? absint( $_POST['media_max_mb'] ) : 20;
 		$candidates = PostTypes::candidates();
 		$posted     = isset( $_POST['post_types'] ) && is_array( $_POST['post_types'] ) ? wp_unslash( $_POST['post_types'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Settings::sanitize で検証

@@ -32,6 +32,7 @@ use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Policy\Lessons;
 use ShipContentMcp\Policy\Policies;
+use ShipContentMcp\Policy\PolicyEdit;
 use ShipContentMcp\Policy\References;
 use ShipContentMcp\Security\AccessGate;
 use ShipContentMcp\Security\AuditLog;
@@ -62,6 +63,7 @@ final class Abilities {
 	public const REGISTER_PHOTO  = 'ship-content/register-photo';
 	public const RECORD_FIX      = 'ship-content/record-fix';
 	public const GET_LESSONS     = 'ship-content/get-learned-rules';
+	public const UPDATE_POLICY   = 'ship-content/update-policy';
 
 	/** 下書きを作ったときの元の記事の URL（review-draft で、元の記事の写真を使ったかを確かめる。0.9.36）。 */
 	public const META_SOURCE_URL = '_ship_content_mcp_source_url';
@@ -74,6 +76,7 @@ final class Abilities {
 		'4. validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する。写真を登録したときは返ったIDの一覧を registered_media_ids に、元の記事から作ったときは source_url に元の記事の URL を入れる）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
 		'5. 保存した後は review-draft を呼び、返った reading で記事を頭から通して読む。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、meta.report の項目を付けて制作担当者に報告する。',
 		'6. 制作担当者に「ここを直して」と言われて直したら、直しを当てて保存したあとに record-fix で記録する（欄・種類・言われたこと・直す前と後の短い抜き出し。どの記事にも使える形の1文 lesson も付ける。会社名・商品名・地名・数字は入れない。data.learned_rules に同じ趣旨のルールがあれば same_as にその id）。自分で気づいて直した所は記録しない。記録したルールの候補は、サイト管理者が採用したときだけ次の記事から渡る。data.learned_rules（これまでの直しから学んだルール）は、書く前と review-draft の見直しのときに守る（制作方針と食い違うときは方針に従う）。',
+		'7. 制作担当者が「方針（決まり）もこう変えて」「この案件はいつもこうして」と頼んだときだけ、update-policy で制作方針を行ごとに直す（自分の判断では直さない）。1回目は confirm_token なしで呼んで、返った変わる行の前と後を制作担当者に見せる。制作担当者が「それで」と言ったら、同じ changes と返った confirm_token で呼んで保存する。案件だけの好み（写真の並べ方・書き方など）は scope=site_context（会社・サイト固有の情報）、どの案件にも当てはまる書き方は scope=type に入れる。',
 		'この手順や meta.tools にあるツールが、あなたのツールの一覧にないときは、AI のアプリが前の一覧のまま（サイトのプラグインが新しくなった）。会話の途中では一覧を読み直せないアプリが多いので、作業を下書きに保存し、下書きの ID・写真の attachment_id・残りの作業をまとめて、制作担当者に「新しい会話で始め直す（Codex などはアプリを開き直してもよい。ログインし直しは要らない）」よう伝える。MCP の入口を curl などで直接呼ばない（鍵は AI のアプリが持っているので 401 になる。接続が切れたのではない）。',
 	);
 
@@ -144,7 +147,7 @@ final class Abilities {
 	}
 
 	/** 自作サーバーに載せるツール（この順で一覧に出る）。 */
-	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::GET_REFERENCES, self::GET_LESSONS, self::READ_SOURCE, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::REVIEW_DRAFT, self::RECORD_FIX, self::ADD_TERM, self::STAGE_PHOTO, self::VIEW_PHOTO, self::EDIT_PHOTO, self::REGISTER_PHOTO, self::GET_UPLOAD_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
+	public const TOOLS = array( self::LIST_POST_TYPES, self::GET_POLICY, self::GET_ACF_SCHEMA, self::SEARCH_POSTS, self::GET_POST, self::GET_REFERENCES, self::GET_LESSONS, self::READ_SOURCE, self::VALIDATE_DRAFT, self::CREATE_DRAFT, self::UPDATE_DRAFT, self::REVIEW_DRAFT, self::RECORD_FIX, self::UPDATE_POLICY, self::ADD_TERM, self::STAGE_PHOTO, self::VIEW_PHOTO, self::EDIT_PHOTO, self::REGISTER_PHOTO, self::GET_UPLOAD_URL, self::PREPARE_UPLOAD, self::UPLOAD_CHUNK, self::FINISH_UPLOAD );
 
 	/** 成功を記録しないツール（分割・写真を見る回数だけ行が増えるため。失敗は記録する）。 */
 	private const QUIET_ON_SUCCESS = array( self::UPLOAD_CHUNK, self::VIEW_PHOTO );
@@ -514,6 +517,63 @@ final class Abilities {
 			),
 			array( self::class, 'review_draft' ),
 			$meta( true )
+		);
+		self::add(
+			self::UPDATE_POLICY,
+			'制作方針を直す',
+			'Update the creation policy line by line（制作方針を行ごとに直す）。制作担当者が「方針（決まり）もこう変えて」「この案件はいつもこうして」と頼んだときだけ使う。自分で気づいたこと・1つの記事の直しでは使わない（それは record-fix）。scope：site_context＝会社・サイト固有の情報（案件だけの好み）、type＝投稿タイプの方針（post_type が要る）、site＝サイト共通（管理者が許したときだけ）。changes は行ごとに op（add＝行を足す。after に前の行の文をそのまま、空ならいちばん最後／replace＝line の行を text に書き換える／delete＝line の行を消す）。line・after には get-creation-policy で読んだ行の文を1字も変えずに入れる。1回目は confirm_token なしで呼ぶ（保存しない）：返った diff（変わる行の前と後）を制作担当者にそのまま見せて確かめる。制作担当者が「それで」と言ったら、同じ scope・post_type・changes と返った confirm_token で呼ぶと保存され、版が上がる。会社名・地域などその会社のことは site_context にだけ書き、type・site には書かない。request に制作担当者が言ったことを短く入れる。',
+			array(
+				'type'                 => 'object',
+				'properties'           => array(
+					'scope'         => array(
+						'type' => 'string',
+						'enum' => PolicyEdit::SCOPES,
+					),
+					'post_type'     => $post_type,
+					'request'       => array(
+						'type'        => 'string',
+						'minLength'   => 2,
+						'maxLength'   => 300,
+						'description' => '制作担当者が言ったことの要約。',
+					),
+					'changes'       => array(
+						'type'     => 'array',
+						'minItems' => 1,
+						'maxItems' => PolicyEdit::MAX_CHANGES,
+						'items'    => array(
+							'type'                 => 'object',
+							'properties'           => array(
+								'op'    => array(
+									'type' => 'string',
+									'enum' => PolicyEdit::OPS,
+								),
+								'line'  => array(
+									'type'      => 'string',
+									'maxLength' => PolicyEdit::TEXT_MAX,
+								),
+								'after' => array(
+									'type'      => 'string',
+									'maxLength' => PolicyEdit::TEXT_MAX,
+								),
+								'text'  => array(
+									'type'      => 'string',
+									'maxLength' => PolicyEdit::TEXT_MAX,
+								),
+							),
+							'required'             => array( 'op' ),
+							'additionalProperties' => false,
+						),
+					),
+					'confirm_token' => array(
+						'type'      => 'string',
+						'maxLength' => 32,
+					),
+				),
+				'required'             => array( 'scope', 'request', 'changes' ),
+				'additionalProperties' => false,
+			),
+			array( self::class, 'update_policy' ),
+			$meta( false, true )
 		);
 		self::add(
 			self::ADD_TERM,
@@ -2131,6 +2191,77 @@ final class Abilities {
 				'notice' => '記録しました。lesson はルールの候補になり、サイト管理者が採用したときだけ次の記事から渡ります。制作担当者への報告に、記録した直しの数を書いてください。',
 			),
 			'log'      => array( 'detail' => 'fixes recorded ' . count( $res['recorded'] ) ),
+		);
+	}
+
+	/**
+	 * 制作方針を行ごとに直す（0.9.59）。confirm_token なしは保存せず差分だけ返す。
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array<string,mixed>
+	 */
+	public static function update_policy( array $input ): array {
+		$scope     = (string) ( $input['scope'] ?? '' );
+		$post_type = 'type' === $scope ? (string) ( $input['post_type'] ?? '' ) : '';
+		$changes   = is_array( $input['changes'] ?? null ) ? array_values( $input['changes'] ) : array();
+		$mode      = (string) ( Settings::get()['ai_policy_edit'] ?? 'types' );
+		if ( ! in_array( $scope, PolicyEdit::SCOPES, true ) ) {
+			throw new DomainError( 'POLICY-004', 'bad scope', false, 'scope は site_context・type・site のどれかにしてください。' );
+		}
+		if ( ! PolicyEdit::allowed( $mode, $scope ) ) {
+			throw new DomainError( 'POLICY-003', 'ai_policy_edit=' . $mode . ' scope=' . $scope );
+		}
+		if ( 'type' === $scope ) {
+			PostTypes::assert_allowed( $post_type );
+		}
+		$p   = Policies::get();
+		$cur = 'site_context' === $scope ? $p['context']['text'] : ( 'site' === $scope ? $p['site']['text'] : (string) ( $p['types'][ $post_type ]['text'] ?? '' ) );
+		try {
+			$res = PolicyEdit::apply( $cur, $changes, Policies::MAX_LENGTH );
+		} catch ( \InvalidArgumentException $e ) {
+			throw new DomainError( 'POLICY-004', 'apply failed', false, $e->getMessage() );
+		}
+		$token = PolicyEdit::token( (int) $p['revision'], $scope, $post_type, $changes );
+		$where = 'site_context' === $scope ? '会社・サイト固有の情報' : ( 'site' === $scope ? 'サイト共通の方針' : '投稿タイプ「' . $post_type . '」の方針' );
+		$data  = array(
+			'scope'        => $scope,
+			'post_type'    => $post_type,
+			'where'        => $where,
+			'diff'         => $res['diff'],
+			'chars_before' => mb_strlen( $cur ),
+			'chars_after'  => mb_strlen( $res['text'] ),
+		);
+		$given = (string) ( $input['confirm_token'] ?? '' );
+		if ( '' === $given ) {
+			$data['saved']         = false;
+			$data['confirm_token'] = $token;
+			return array(
+				'data'     => $data,
+				'warnings' => array(),
+				'meta'     => array( 'notice' => 'まだ保存していません。diff（変わる行の前と後）を制作担当者にそのまま見せ、「それで」と言われたら、同じ scope・post_type・changes とこの confirm_token で update-policy を呼んでください。別の直しを頼まれたら、changes を変えて confirm_token なしで呼び直します。' ),
+			);
+		}
+		if ( ! hash_equals( $token, $given ) ) {
+			throw new DomainError( 'POLICY-004', 'token mismatch', false, 'confirm_token が合いません（方針がその後に変わったか、changes が1回目と違います）。confirm_token なしで呼び直し、差分を制作担当者に見せ直してください。' );
+		}
+		$uid = get_current_user_id();
+		if ( 'site_context' === $scope ) {
+			Policies::save( $p['site']['text'], array(), $uid, $res['text'] );
+		} elseif ( 'site' === $scope ) {
+			Policies::save( $res['text'], array(), $uid );
+		} else {
+			Policies::save( $p['site']['text'], array( $post_type => $res['text'] ), $uid );
+		}
+		$data['saved']   = true;
+		$data['version'] = Policies::version();
+		return array(
+			'data'     => $data,
+			'warnings' => array(),
+			'meta'     => array(
+				'notice'         => '保存しました（制作方針の版 ' . Policies::version() . '）。これから作る・直す記事は新しい方針に従ってください。下書きを保存するときの policy_version も新しい版にします。前の文は管理画面の「変更の履歴」に残っています。',
+				'policy_version' => Policies::version(),
+			),
+			'log'      => array( 'detail' => 'policy updated by ai ' . $scope . ( '' !== $post_type ? ':' . $post_type : '' ) . ' changes ' . count( $changes ) . ' request: ' . mb_substr( (string) ( $input['request'] ?? '' ), 0, 120 ) ),
 		);
 	}
 
