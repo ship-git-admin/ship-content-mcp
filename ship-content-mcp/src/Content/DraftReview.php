@@ -1857,6 +1857,51 @@ final class DraftReview {
 		return $out;
 	}
 
+	/** ヒアリング：文を書く欄が、この字数より短ければ「短い欄」として知らせる（0.9.62）。 */
+	public const HEARING_SHORT = 120;
+
+	/** ヒアリング：元の記事の文が、この字数より少なければ「資料が薄い」と知らせる。 */
+	public const HEARING_THIN_SOURCE = 800;
+
+	/** ヒアリング：質問の数の上限。 */
+	public const HEARING_MAX = 7;
+
+	/** ヒアリングの決まり（review-draft の meta.hearing.how。0.9.62）。 */
+	public const HEARING_HOW = '報告の最後に「ヒアリング」として、制作担当者への質問を並べる。聞くのは、資料（元の記事・メモ・写真）になく、分かれば記事を厚くできる「この家の事実」。① 質問は多くて ' . self::HEARING_MAX . ' つまで、記事が良くなる順に、番号を付ける（番号で答えられるように）。② 1問は1〜2行で答えられる形にし、はい・いいえで済む確かめは1問にまとめる。③ 質問ごとに、答えをどの欄に使うかを添える。④ empty_fields（空の欄）・short_fields（短い欄）に効く事実を先に聞く：工事の前に困っていたことの原因と経緯、現場で分かったこと・工夫したこと、その工事・商品を選んだ理由、工事の後の暮らしの変化、お客様の言葉、担当の言葉、写真や資料だけでは決められないこと（材料・範囲・したかどうか）。⑤ 資料や写真から分かることは聞かない。一般的な知識で足りることも聞かない。⑥ 質問のために保存や報告を待たない（下書きは先に保存する）。⑦ 答えが返ったら、その答えを資料として関係する欄を通して書き直し、update-draft → review-draft。聞くことがなければ「ヒアリング：なし」と書く。';
+
+	/**
+	 * ヒアリングの材料（0.9.62）。資料が薄いと記事も薄くなるので、足せる事実を制作担当者に聞かせる。
+	 * 欄の名前は入力欄のラベルをそのまま使い、決め打ちしない。お客様の声・ご要望も、空なら聞く対象にする。
+	 *
+	 * @param array<string,int> $lengths       上の階層の欄 => 文字数（空の欄は入っていない）
+	 * @param list<string>      $prose_labels  文を書く入力欄のラベル（一番上の階層の textarea・wysiwyg）
+	 * @param int|null          $source_chars  元の記事の文の字数（分からなければ null）
+	 * @return array{how:string,max:int,empty_fields:list<string>,short_fields:list<array{field:string,chars:int}>,source_chars:int|null,thin_source:bool}
+	 */
+	public static function hearing( array $lengths, array $prose_labels, ?int $source_chars ): array {
+		$empty = array();
+		$short = array();
+		foreach ( array_values( array_unique( $prose_labels ) ) as $label ) {
+			if ( self::is_summary_field( $label ) ) {
+				continue;
+			}
+			$n = (int) ( $lengths[ $label ] ?? 0 );
+			if ( 0 === $n ) {
+				$empty[] = $label;
+			} elseif ( $n < self::HEARING_SHORT ) {
+				$short[] = array( 'field' => $label, 'chars' => $n );
+			}
+		}
+		return array(
+			'how'          => self::HEARING_HOW,
+			'max'          => self::HEARING_MAX,
+			'empty_fields' => $empty,
+			'short_fields' => $short,
+			'source_chars' => $source_chars,
+			'thin_source'  => null !== $source_chars && $source_chars < self::HEARING_THIN_SOURCE,
+		);
+	}
+
 	/** 写真のまとまりが多いと見る数。 */
 	public const SINGLE_BLOCKS = 5;
 

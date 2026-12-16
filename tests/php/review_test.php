@@ -295,5 +295,15 @@ t( '並び：見本は見出し→写真なのに、写真が先 → block_order
 t( '並び：見本と同じなら出ない', array() === R::block_order_findings( $bv( array( $hd( '洗浄' ), $un(), $tx() ) ), $base ) );
 t( '種類の一覧に 0.9.41 の3つ', array() === array_diff( array( 'source_judgment', 'source_request', 'block_order' ), R::KINDS ) );
 
+// ---- ヒアリング（0.9.62）----
+$h = R::hearing( array( 'ご提案' => 300, '施工後の文' => 60 ), array( 'ご提案', '施工後の文', 'お客様の声', 'ディスクリプション', 'ご提案' ), 500 );
+t( 'ヒアリング：空の欄（お客様の声も）', array( 'お客様の声' ) === $h['empty_fields'], json_encode( $h['empty_fields'], JSON_UNESCAPED_UNICODE ) );
+t( 'ヒアリング：短い欄と字数', array( array( 'field' => '施工後の文', 'chars' => 60 ) ) === $h['short_fields'] );
+t( 'ヒアリング：検索結果の説明文の欄は見ない', ! in_array( 'ディスクリプション', $h['empty_fields'], true ) );
+t( 'ヒアリング：元の記事が少ないと thin_source', true === $h['thin_source'] && 500 === $h['source_chars'] );
+$h2 = R::hearing( array( 'ご提案' => 300 ), array( 'ご提案' ), null );
+t( 'ヒアリング：元の記事が分からないときは thin_source にしない', false === $h2['thin_source'] && null === $h2['source_chars'] && array() === $h2['empty_fields'] && array() === $h2['short_fields'] );
+t( 'ヒアリング：決まりの文に数の上限と「保存を待たない」', false !== mb_strpos( $h['how'], (string) R::HEARING_MAX ) && false !== mb_strpos( $h['how'], '待たない' ) && R::HEARING_MAX === $h['max'] );
+
 echo $ng ? "NG {$ng} 件（OK {$ok} 件）\n" : "OK {$ok} 件\n";
 exit( $ng ? 1 : 0 );

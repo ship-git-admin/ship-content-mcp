@@ -838,7 +838,7 @@ final class Command {
 		$t_pg = Abilities::photo_guide( 12 );
 		$this->check(
 			'T78 気をつける言葉・大げさな言葉（お客様の声は見ない）・青空は初期は「しない」・報告の項目',
-			1 === count( $t_ex ) && 1 === count( $t_cw ) && is_string( $t_pg['sky_and_wires'] ) && is_array( Abilities::photo_guide( 12, true )['sky_and_wires'] ) && 6 === count( Abilities::REPORT ) && ! in_array( 'ship-content/import-image-url', Abilities::TOOLS, true ),
+			1 === count( $t_ex ) && 1 === count( $t_cw ) && is_string( $t_pg['sky_and_wires'] ) && is_array( Abilities::photo_guide( 12, true )['sky_and_wires'] ) && 7 === count( Abilities::REPORT ) && ! in_array( 'ship-content/import-image-url', Abilities::TOOLS, true ),
 			'このサイトの方針：気をつける言葉 ' . count( Policies::caution_words() ) . ' 語・青空 ' . ( Policies::sky_enabled() ? 'する' : 'しない' )
 		);
 		$t_webp = '';

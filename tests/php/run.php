@@ -200,7 +200,7 @@ $pg_on = \ShipContentMcp\MCP\Abilities::photo_guide( 12, true );
 $check(
 	'青空への置き換え・電線消し（0.9.37）：初期は「しない」の1文、方針で「する」なら画像生成の決まり。報告の項目を最初の返事と review-draft に',
 	is_string( $pg['sky_and_wires'] ) && str_starts_with( $pg['sky_and_wires'], 'しない' ) && \ShipContentMcp\MCP\Abilities::SKY_RULES === $pg_on['sky_and_wires'] && str_contains( implode( "\n", $pg_on['sky_and_wires'] ), '画像生成' ) && str_contains( implode( "\n", $pg_on['sky_and_wires'] ), 'original=true' )
-	&& str_contains( $abil_src, "Policies::sky_enabled() )" ) && str_contains( $abil_src, "'report' => self::REPORT," ) && str_contains( $abil_src, "'report'         => self::REPORT," ) && 6 === count( \ShipContentMcp\MCP\Abilities::REPORT ) && str_contains( $steps, 'meta.report' )
+	&& str_contains( $abil_src, "Policies::sky_enabled() )" ) && str_contains( $abil_src, "'report' => self::REPORT," ) && str_contains( $abil_src, "'report'         => self::REPORT," ) && 7 === count( \ShipContentMcp\MCP\Abilities::REPORT ) && str_contains( $steps, 'meta.report' ) && str_contains( $steps, 'meta.hearing' ) && str_contains( $abil_src, "'hearing'        => self::hearing_of(" )
 	&& str_contains( $abil_src, 'DraftReview::caution_findings( $reading, Policies::caution_words( $post_type ) )' ) && str_contains( $abil_src, 'Policies::caution_found( $all, $caution )' )
 );
 $us_src = (string) file_get_contents( __DIR__ . '/../../ship-content-mcp/src/Media/UploadService.php' );
