@@ -3,7 +3,7 @@ Contributors: shipinc
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.9.64
+Stable tag: 0.9.65
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,9 @@ WordPress 側では AI を呼びません。公開・予約・削除・ACF の�
 読み取り（投稿タイプ・制作方針・参考の記事・入力欄の構造・記事）、下書きの検証・作成・修正・通読（日本語の気になる所）、カテゴリの追加、元の記事の読み取り、写真の取り込み・確かめ・加工・登録（サーバーで行う。アップロード用 URL・分割転送・URL からの取り込みも）のツールがあります。
 
 == Changelog ==
+
+= 0.9.65 =
+* 書く前の事実の一覧に、写真ごとに写っていることを書き出す手順を足した。
 
 = 0.9.64 =
 * 分類の「語」を「カテゴリ」と呼ぶ（管理画面・AI への案内・誤りの文・手順書）。
