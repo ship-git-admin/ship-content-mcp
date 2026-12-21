@@ -254,7 +254,7 @@ final class Command {
 				\WP_CLI::log( '写真の転送の記録（期限切れ・古い仕上げ済み・試験中の仕上げていないもの）を ' . $purged . ' 件消しました' );
 			}
 		}
-		// 試験中に MCP で足した分類の語（試験の印つき。記事が付いていないものだけ消す）。
+		// 試験中に MCP で足したカテゴリ（試験の印つき。記事が付いていないものだけ消す）。
 		$test_terms = get_terms(
 			array(
 				'taxonomy'   => array_values( get_taxonomies() ),
@@ -273,12 +273,12 @@ final class Command {
 			}
 		}
 		if ( array() === $rows ) {
-			\WP_CLI::success( '試験の下書き・写真・分類の語はありません' );
+			\WP_CLI::success( '試験の下書き・写真・カテゴリはありません' );
 			return;
 		}
 		\WP_CLI\Utils\format_items( 'table', $rows, array( 'ID', 'post_type', 'title' ) );
 		if ( empty( $assoc['yes'] ) ) {
-			\WP_CLI::log( count( $rows ) . ' 件あります。--yes を付けると消します（分類の語は、試験でない記事が付いていないものだけ）。' );
+			\WP_CLI::log( count( $rows ) . ' 件あります。--yes を付けると消します（カテゴリは、試験でない記事が付いていないものだけ）。' );
 			return;
 		}
 		$n = 0;
@@ -293,14 +293,14 @@ final class Command {
 				++$n;
 			}
 		}
-		// 試験の下書きを消した後で、記事が付いていない試験の語を消す。
+		// 試験の下書きを消した後で、記事が付いていない試験のカテゴリを消す。
 		foreach ( TermService::test_terms_without_posts() as $t ) {
 			if ( true === wp_delete_term( $t->term_id, $t->taxonomy ) ) {
 				++$n;
 			}
 		}
 		AuditLog::write( 'admin', 'ok', '', 'cleanup-tests deleted ' . $n . ' items', array( 'auth' => 'cli' ) );
-		\WP_CLI::success( $n . ' 件の試験の下書き・写真・分類の語を消しました' );
+		\WP_CLI::success( $n . ' 件の試験の下書き・写真・カテゴリを消しました' );
 	}
 
 	/**
@@ -706,10 +706,10 @@ final class Command {
 			}
 			foreach ( PostTypes::taxonomies_with_terms( $pt ) as $tx ) {
 				$ok = $tx['public'] || empty( $tx['can_add_terms'] );
-				$this->check( 'T62 公開されない分類には、分類の語を足せない：' . $pt . '/' . $tx['name'], $ok, ! empty( $tx['can_add_terms'] ) ? '足せる' : '足せない（' . ( $tx['public'] ? '設定・状態' : '公開されない分類' ) . '）' );
+				$this->check( 'T62 公開されない分類には、カテゴリを足せない：' . $pt . '/' . $tx['name'], $ok, ! empty( $tx['can_add_terms'] ) ? '足せる' : '足せない（' . ( $tx['public'] ? '設定・状態' : '公開されない分類' ) . '）' );
 			}
 		}
-		$this->check( 'T63 分類の語の名前の比べ方（全角・半角・空白・大文字小文字）', TermService::key( 'ＡＢＣ　市' ) === TermService::key( 'abc市' ) && TermService::key( 'ﾉﾉｲﾁ' ) === TermService::key( 'ノノイチ' ) );
+		$this->check( 'T63 カテゴリの名前の比べ方（全角・半角・空白・大文字小文字）', TermService::key( 'ＡＢＣ　市' ) === TermService::key( 'abc市' ) && TermService::key( 'ﾉﾉｲﾁ' ) === TermService::key( 'ノノイチ' ) );
 
 		$np = Policies::parse_notation( "- そろえる表記：ヒビ割れ（「ひび割れ」と書かない）、破風板（「破風」）" );
 		$this->check( 'T65 制作方針の「そろえる表記」の読み取りと数え方', 2 === count( $np ) && array( '「ひび割れ」1か所 → ヒビ割れ', '「破風」1か所 → 破風板' ) === Policies::notation_found( 'ひび割れと破風板と破風', $np ) && array() === Policies::parse_notation( '- そろえる表記：【例：ヒビ割れ（「ひび割れ」）】' ), count( Policies::notation_pairs() ) . ' 組（このサイトの方針）' );

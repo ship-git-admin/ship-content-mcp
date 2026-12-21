@@ -1,14 +1,14 @@
 <?php
 /**
- * 分類の語を足す（add-term。0.9.13）。
+ * カテゴリを足す（add-term。0.9.13）。
  *
- * - 管理者が基本設定の「AI が分類の語を足せる」（allow_add_terms、初期は入）を切にしたら足さない（TERM-001）。
+ * - 管理者が基本設定の「AI がカテゴリを足せる」（allow_add_terms、初期は入）を切にしたら足さない（TERM-001）。
  * - 書き込める投稿タイプの、公開される分類だけ（システムタグなど public=false の分類には足さない）。
- * - 親子のある分類では、親（その分類の語）の下にも、一番上（見出し）にも足せる。親子のない分類は一番上に足す（0.9.14 で、親と数の制限を外した）。
+ * - 親子のある分類では、親（そのカテゴリ）の下にも、一番上（見出し）にも足せる。親子のない分類は一番上に足す（0.9.14 で、親と数の制限を外した）。
  * - 同じ親の下に同じ名前（全角・半角・大文字小文字・空白の違いは同じとみなす）があれば、作らずにそれを返す。
  * - 似た名前（片方がもう片方を含む・別の親の下に同じ名前）があれば、作らずに候補を返す（TERM-002）。
  *   制作担当者に確かめてから new_anyway=true で足せる。
- * - 足した語には印（いつ・誰が）を付ける。試験中の投稿タイプなら試験の印も付け、cleanup-tests で片付ける（記事が付いていないものだけ）。
+ * - 足したカテゴリには印（いつ・誰が）を付ける。試験中の投稿タイプなら試験の印も付け、cleanup-tests で片付ける（記事が付いていないものだけ）。
  * - WordPress の権限（manage_categories）は見ない。足してよいかは管理者の設定で決める（MCP のユーザーは権限の弱いユーザーのため）。
  *
  * @package ShipContentMcp
@@ -32,7 +32,7 @@ final class TermService {
 	/** 試験の印（DraftService::META_TEST と同じ名前）。 */
 	public const META_TEST = '_ship_content_mcp_test';
 
-	/** 語の名前の長さの上限。 */
+	/** カテゴリの名前の長さの上限。 */
 	public const NAME_MAX = 40;
 
 	/**
@@ -56,12 +56,12 @@ final class TermService {
 				'INPUT-001',
 				'bad term name',
 				false,
-				'語の名前は1〜' . self::NAME_MAX . '文字で、< > " & は使えません',
+				'カテゴリの名前は1〜' . self::NAME_MAX . '文字で、< > " & は使えません',
 				array(
 					array(
 						'path'    => 'name',
 						'code'    => 'bad_name',
-						'message' => '語の名前は1〜' . self::NAME_MAX . '文字で、< > " & は使えません',
+						'message' => 'カテゴリの名前は1〜' . self::NAME_MAX . '文字で、< > " & は使えません',
 					),
 				)
 			);
@@ -70,7 +70,7 @@ final class TermService {
 	}
 
 	/**
-	 * 親として使えるか：一番上（0）か、その分類の語。親子のない分類は一番上だけ。
+	 * 親として使えるか：一番上（0）か、そのカテゴリ。親子のない分類は一番上だけ。
 	 *
 	 * @param list<array{id:int,name:string,parent:int}> $terms
 	 */
@@ -112,7 +112,7 @@ final class TermService {
 	}
 
 	/**
-	 * その分類の語（id・名前・親）。
+	 * そのカテゴリ（id・名前・親）。
 	 *
 	 * @return list<array{id:int,name:string,parent:int}>
 	 */
@@ -135,13 +135,13 @@ final class TermService {
 		return $out;
 	}
 
-	/** AI が語を足せる設定か。 */
+	/** AI がカテゴリを足せる設定か。 */
 	public static function enabled(): bool {
 		return ! empty( Settings::get()['allow_add_terms'] );
 	}
 
 	/**
-	 * 語を足す。
+	 * カテゴリを足す。
 	 *
 	 * @param array<string,mixed> $in post_type・taxonomy・name・parent・slug・new_anyway
 	 * @return array<string,mixed> Abilities::run に返す形（data・warnings・meta・log）
@@ -159,7 +159,7 @@ final class TermService {
 			throw new DomainError( 'INPUT-001', 'taxonomy not allowed for post type', false, 'この投稿タイプでは使えない分類です（list-post-types の taxonomies の name を使ってください）', array( self::detail( 'taxonomy', 'taxonomy', 'この投稿タイプでは使えない分類です' ) ) );
 		}
 		if ( ! $tax->public ) {
-			throw new DomainError( 'INPUT-001', 'taxonomy not public', false, '公開されない分類（システムタグなど）には、語を足せません（サイト管理者が管理する分類です）', array( self::detail( 'taxonomy', 'not_public', '公開されない分類には、語を足せません' ) ) );
+			throw new DomainError( 'INPUT-001', 'taxonomy not public', false, '公開されない分類（システムタグなど）には、カテゴリを足せません（サイト管理者が管理する分類です）', array( self::detail( 'taxonomy', 'not_public', '公開されない分類には、カテゴリを足せません' ) ) );
 		}
 		$name   = self::clean_name( (string) ( $in['name'] ?? '' ) );
 		$parent = (int) ( $in['parent'] ?? 0 );
@@ -167,13 +167,13 @@ final class TermService {
 		$terms  = self::rows( $taxonomy );
 
 		if ( ! self::valid_parent( $terms, (bool) $tax->hierarchical, $parent ) ) {
-			$msg = $tax->hierarchical ? '親の語が見つかりません。parent は、この分類の語の id（list-post-types の terms の id）にするか、一番上に足すなら 0 にしてください' : 'この分類には親子がありません。parent は 0 にするか、省いてください';
+			$msg = $tax->hierarchical ? '親のカテゴリが見つかりません。parent は、このカテゴリの id（list-post-types の terms の id）にするか、一番上に足すなら 0 にしてください' : 'この分類には親子がありません。parent は 0 にするか、省いてください';
 			throw new DomainError( 'INPUT-001', 'parent not found: ' . $parent, false, $msg, array( self::detail( 'parent', 'parent', $msg ) ) );
 		}
 
 		$found = self::find_similar( $terms, $name, $parent );
 		if ( null !== $found['same'] ) {
-			return self::result( $taxonomy, (int) $found['same']['id'], false, array( '同じ親の下に同じ名前の語があったので、それを返しました（新しくは作っていません）。' ) );
+			return self::result( $taxonomy, (int) $found['same']['id'], false, array( '同じ親の下に同じ名前のカテゴリがあったので、それを返しました（新しくは作っていません）。' ) );
 		}
 		if ( array() !== $found['similar'] && empty( $in['new_anyway'] ) ) {
 			throw new DomainError(
@@ -185,14 +185,14 @@ final class TermService {
 					array(
 						'path'          => 'name',
 						'code'          => 'similar',
-						'message'       => '似た語があります。合う語があればそれを使ってください。どれも違うときは、制作担当者に確かめてから new_anyway を true にして送り直してください',
+						'message'       => '似たカテゴリがあります。合うカテゴリがあればそれを使ってください。どれも違うときは、制作担当者に確かめてから new_anyway を true にして送り直してください',
 						'similar_terms' => $found['similar'],
 					),
 				)
 			);
 		}
 		if ( '' !== $slug && get_term_by( 'slug', $slug, $taxonomy ) ) {
-			throw new DomainError( 'INPUT-001', 'slug in use', false, 'この slug は、ほかの語で使われています。別の slug にするか、slug を省いてください', array( self::detail( 'slug', 'slug_in_use', 'この slug は、ほかの語で使われています' ) ) );
+			throw new DomainError( 'INPUT-001', 'slug in use', false, 'この slug は、ほかのカテゴリで使われています。別の slug にするか、slug を省いてください', array( self::detail( 'slug', 'slug_in_use', 'この slug は、ほかのカテゴリで使われています' ) ) );
 		}
 		$args = array( 'parent' => $parent );
 		if ( '' !== $slug ) {
@@ -202,9 +202,9 @@ final class TermService {
 		if ( is_wp_error( $r ) ) {
 			$existing = (int) $r->get_error_data( 'term_exists' );
 			if ( $existing > 0 ) {
-				return self::result( $taxonomy, $existing, false, array( '同じ語がすでにあったので、それを返しました（新しくは作っていません）。' ) );
+				return self::result( $taxonomy, $existing, false, array( '同じカテゴリがすでにあったので、それを返しました（新しくは作っていません）。' ) );
 			}
-			throw new DomainError( 'INPUT-001', 'wp_insert_term: ' . $r->get_error_code(), false, '語を足せませんでした：' . wp_strip_all_tags( $r->get_error_message() ) );
+			throw new DomainError( 'INPUT-001', 'wp_insert_term: ' . $r->get_error_code(), false, 'カテゴリを足せませんでした：' . wp_strip_all_tags( $r->get_error_message() ) );
 		}
 		$id = (int) $r['term_id'];
 		update_term_meta( $id, self::META_AT, time() );
@@ -212,7 +212,7 @@ final class TermService {
 		if ( PostTypes::testing( $post_type ) ) {
 			update_term_meta( $id, self::META_TEST, '1' );
 		}
-		return self::result( $taxonomy, $id, true, array( '分類「' . (string) $tax->label . '」に、新しい語「' . $name . '」を足しました。制作担当者への報告に、足した語を書いてください（テーマによっては、記事が公開される前でもサイトの絞り込みに出ます）。' ) );
+		return self::result( $taxonomy, $id, true, array( '分類「' . (string) $tax->label . '」に、新しいカテゴリ「' . $name . '」を足しました。制作担当者への報告に、足したカテゴリを書いてください（テーマによっては、記事が公開される前でもサイトの絞り込みに出ます）。' ) );
 	}
 
 	/**
@@ -234,7 +234,7 @@ final class TermService {
 			),
 			'warnings' => $warnings,
 			'meta'     => array(
-				'next' => 'この id を、create-draft の taxonomies（kind=taxonomy_terms）か、update-draft の changes（kind=taxonomy_terms）の term_ids に入れてください。update-draft では、その分類に付ける語をすべて並べます（足した語だけにすると、ほかの語が外れます）。',
+				'next' => 'この id を、create-draft の taxonomies（kind=taxonomy_terms）か、update-draft の changes（kind=taxonomy_terms）の term_ids に入れてください。update-draft では、その分類に付けるカテゴリをすべて並べます（足したカテゴリだけにすると、ほかのカテゴリが外れます）。',
 			),
 			'log'      => array( 'detail' => ( $created ? 'term added ' : 'term exists ' ) . $taxonomy . ' #' . $id ),
 		);
@@ -252,7 +252,7 @@ final class TermService {
 	}
 
 	/**
-	 * MCP で足した語（新しい順。管理画面の一覧用）。
+	 * MCP で足したカテゴリ（新しい順。管理画面の一覧用）。
 	 *
 	 * @return list<\WP_Term>
 	 */
@@ -271,7 +271,7 @@ final class TermService {
 	}
 
 	/**
-	 * 試験中に MCP で足した語のうち、記事が付いていないもの（cleanup-tests で消す）。
+	 * 試験中に MCP で足したカテゴリのうち、記事が付いていないもの（cleanup-tests で消す）。
 	 *
 	 * @return list<\WP_Term>
 	 */

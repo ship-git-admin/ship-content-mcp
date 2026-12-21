@@ -11,7 +11,7 @@
  *   つなぎ方はトークン（と、その中継の Claude デスクトップアプリの拡張機能）だけ。0.9.36 で OAuth・端末の署名・接続コード・Application Password をなくした。
  * - structure_strict：入力欄の構造が、管理者が確かめた後に変わったら書き込みを止める（初期は止めずに知らせる。0.9.9）。
  * - ai_policy_edit：制作担当者に頼まれたとき、AI が update-policy で制作方針を行ごとに直せる場所（off・types＝会社・サイト固有の情報と投稿タイプの方針・all＝サイト共通も。初期は types。0.9.59）。
- * - allow_add_terms：記事に合う分類の語がないとき、AI が add-term で語を足せる（初期は入。見出しの親も。0.9.13・0.9.14）。
+ * - allow_add_terms：記事に合うカテゴリがないとき、AI が add-term でカテゴリを足せる（初期は入。見出しの親も。0.9.13・0.9.14）。
  * - media_max_mb：写真1枚の上限（MB、1〜100）。strip_metadata：写真の位置情報などのメタデータを消す（初期は消す）。
  *
  * @package ShipContentMcp

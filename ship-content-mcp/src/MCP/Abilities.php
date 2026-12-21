@@ -71,7 +71,7 @@ final class Abilities {
 	/** 最初に呼ぶ list-post-types の返事に付ける、全部の手順（AI がツールを探さなくても、写真まで進めるように。0.9.5）。 */
 	public const STEPS = array(
 		'1. この返事の data.creation_policy（サイト管理者の制作方針）を読む。記事の書き方・文字数・写真の並べ方は、これに従う（迷ったら制作担当者に確認）。元の記事（ほかのサイトのページ）の URL を渡されたら read-source で読む（本文の文と写真の一覧を、ページに出てくる順に返す。自分でページを開くより確か）。写真を登録する前に search-posts で、同じ元の記事から作った記事・下書きがないかを確かめる（あれば新しく作らず、制作担当者に知らせる）。次に get-acf-schema で入力欄を読む。制作方針に見本の記事があれば、get-post の data.view（画面に出る値だけを欄の名前で並べたもの）で、ブロックの並び・どの欄を使い、どの欄が空か・文の長さを読み、その組み立てと分量に合わせる（見本より大きく短くしない）。元の資料の組み立ては写さず、事実だけを使う。参考の記事（post_types[].references.count が 1 以上）があれば、書く前に get-reference-articles（work に工事の内容）で近いものを読み、欄ごとに何をどの順番で、どこまで深く書くかを参考にする（言い回しは写さず、参考の記事にしかない工程・材料・商品名・数字は使わない）。',
-		'2. 分類（カテゴリなど）を決める。post_types[].taxonomies[].terms の語（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合う語がなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親の語の id、一番上なら 0。同じ語はそのまま返り、似た語があれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足した語は制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
+		'2. カテゴリを決める。post_types[].taxonomies[].terms のカテゴリ（id）から、制作方針と記事の中身に合うものを選び、create-draft の taxonomies（kind=taxonomy_terms）に入れる。公開されない分類（public=false）は、制作方針に書いてなければ付けない。合うカテゴリがなければ、その分類の can_add_terms が true なら add-term で足す（親子のある分類は parent に親のカテゴリの id、一番上なら 0。同じカテゴリはそのまま返り、似たカテゴリがあれば TERM-002 で候補が返るので、それを使うか制作担当者に確かめる）。足したカテゴリは制作担当者への報告に書く。can_add_terms が false なら制作担当者に聞く。',
 		'3. 写真は、サイトの写真のツールで1枚ずつ、取り込み → 確かめ → 加工 → 登録する（コマンドやファイルを使えない会話の AI でもでき、どの AI もこの方法を使う）。① stage-photo：写真の URL（read-source の images[].url。縮小版なら大きい版を自動で使う）か、登録済みの写真の attachment_id を渡し、stage_id と区画の名前（tiles）を受け取る（read-source に stage_photos=true と post_type を付けると、ページの写真をまとめて置ける。手元のファイルは get-upload-url を to_stage=true で呼んで送る）。② view-photo：area=check で、全体（区画の線と名前つき）と全部の区画（元の大きさ）を1回で見る（1枚ずつ別の画像）。写真のすみずみまで見て、工事黒板の名前・住所、表札・郵便受け、車のナンバー、電柱の札、ほかの会社の看板・足場の幕・ガスボンベ・車体の文字、人の顔を探す（文字の中身は書き写さない）。寄りの写真（壁・部材などで、外観が写らない）は全体を見て、工事黒板・人・文字の入った物があれば area=region で拡大して見る。③ 見つけた物ごとに、view-photo の area=region で、そのまわり（物の2〜4倍の広さ）を region {tile, x, y, w, h} で拡大して見て、edit-photo の mask で隠す（area は、同じ region と、拡大の画像の目盛りで読んだ割合 x・y・w・h。区画の割合では指定できない。隠すのは読める文字と顔の所だけで、車・看板・人の全体は囲まない。初期の style=mosaic は囲んだ四角の中だけを細かいモザイクにする。工事黒板は名前・住所の欄だけを style=fill で隠し、工種・材料・回数の文字は残す）。完成後（施工後）の写真は develop で仕上げる（preset=after、濃い色の外壁は after_dark。工事前・工事中は仕上げない）。切り出し（crop）は制作担当者が指示したときと、制作方針の例外のときだけ。④ view-photo：直した後にもう一度 area=check で見て、隠れたかと全体を確かめる（隠した所ごとに、隠す前（赤い枠）と後の拡大も返る。文字が枠からはみ出していたら remove_mask か undo で外して囲み直す）。仕上げた写真は original=true と見比べ、edit-photo の返事の clipping（白飛び・黒つぶれ）がそれぞれ 1% 未満か、工事した部分の色が変わっていないか、暗い所が硬く見えないかを確かめる。⑤ register-photo：kind（外観が写る写真は exterior）・英数字のファイル名（お施主様の名前・住所を入れない）・alt と、privacy（表札・電柱の札・ナンバー・看板や足場の幕・ガスボンベや設備の文字・車体の文字・工事黒板・人の顔・そのほかの名前や住所の、物ごとの答え：none・unreadable・masked:番号・kept:理由）を付けて登録し、返った attachment_id を画像の欄や featured_media に入れる（見ていない区画がある・答えが足りないと PHOTO-003 で登録しない。寄りの写真も答える）。元が小さい写真（長辺 1600px 未満）は、登録のときに自動で拡大される（元の4倍まで・長辺 2048px まで。返事の warnings と photo.upscaled_from で分かる。方針で「拡大しない」のときだけ upscale=false）。登録した後に隠し漏れに気づいたら、同じ stage_id で直して replace_attachment_id にその attachment_id を付けて登録し直すと、同じ attachment_id のまま差し替わる（別の写真を新しく登録して、古い写真を残さない）。青空への置き換え・電線消しは、制作方針の「このサイトの設定」で「する」のときだけ（meta.photos.sky_and_wires）。受け取った写真・元の記事の写真は全部、確かめて登録し、記事のどこかに使う（使わなくてよいのは、スタッフ・筆者の顔写真と、ほかの記事の写真だけ。手間を理由に省かない）。うまくいかないときは meta.photos。',
 		'4. 欄を1つずつ埋めて書かない。次の順で書く。① 事実の一覧と構成：元の資料の事実を1つずつ並べ、見本の欄の並び（画面に出る順）のどこで使うかを決める（同じ事実を使う欄は1つ。言い直しのために2つ目の欄で使わない）。② 全文：記事全体を、画面に出る順に1つの続いた文章として書く（前の欄で書いたことを受けて次の欄を書く。欄の境目で話を最初から言い直さない）。③ 校正：書いた全文を、元の資料を知らない読者として頭から読み、意味が通らない文・主語と述語のねじれ・同じ言葉や話のくり返し・決まり文句の結び・元の資料の不自然な言い方の写しを直す（元の資料の事実と言葉は残すが、不自然な言い方まで写さない）。④ 振り分け：校正した文を、決めた欄に入れる（欄に入れるために文を言い換えない）。そのうえで validate-draft で確かめ、制作方針に合っているかも自分で確かめてから、create-draft で新しい下書きを保存する（下書きは公開されないので、制作担当者の確認を待たずに保存し、保存したものを報告する。写真を登録したときは返ったIDの一覧を registered_media_ids に、元の記事から作ったときは source_url に元の記事の URL を入れる）。ほかの人・前の会話が作った下書きを直す（update-draft）のは、制作担当者に頼まれたときだけ（この会話で自分が作った下書きは、5. の見直しで直してよい）。保存には policy_version（creation_policy.version）を付ける。方針が変わっていると保存されない（POLICY-002）ので、get-creation-policy で読み直し、方針に合わせてから送り直す。',
 		'5. 保存した後は review-draft を呼ぶ。まず返った page_text（画面に出る順に並べた全文）を、初めて読む読者として頭から通して読み、意味が通らない文・不自然な言い方・同じ話のくり返しがないかを確かめる（欄ごとの reading ではなく、ページとして読む）。findings（欄をまたいだ同じ話・1文ずつの改行・ぼかしや決まり文句の多用・長い文・見本より短い欄・写真の抜けなど）と checklist（制作方針の「保存の前の確かめ」など）を1項目ずつ下書きと照らし、保存の返事の warnings（表記など）も見る。写真・ブロックの並びは get-post（data.view）で確かめる。直す所は、その欄を通して書き直し（1文だけの差し替えで済ませない）、update-draft で保存して、もう一度 review-draft で確かめる。全部の項目を確かめてから、meta.report の項目を付けて制作担当者に報告する。報告の最後には、review-draft の meta.hearing の決まりで、制作担当者への質問（ヒアリング）を付ける（質問のために保存や報告を待たない）。',
@@ -89,7 +89,7 @@ final class Abilities {
 		'下書きの ID・タイトル・保存した方針の版。',
 		'欄ごとに、元の資料（元の記事・メモ・写真の文字）のどの情報を入れたか。入れなかった情報と、その理由。',
 		'写真ごとに、置き場所と写真の欄の設定（縦長用のリサイズなど）、加工したこと（隠した物と場所・仕上げ・切り出し）、個人情報の確かめの結果（区画に分けた写真は区画の数と、写っていた物と隠し方。なければ「なし」）。使わなかった写真と理由。',
-		'商品名・特徴を確かめた公式のページの URL。足した分類の語。',
+		'商品名・特徴を確かめた公式のページの URL。足したカテゴリ。',
 		'review-draft の findings・checklist で直したこと。直さなかったものと、その理由。',
 		'資料に足りなかった情報。',
 		'最後に「ヒアリング」：分かれば記事を厚くできるこの家の事実を、制作担当者への質問として番号つきで並べる（決まりは review-draft の meta.hearing.how）。',
@@ -352,7 +352,7 @@ final class Abilities {
 		self::add(
 			self::LIST_POST_TYPES,
 			'使える投稿タイプの一覧',
-			'Start here（最初に呼ぶ。制作に入る前に必ず）。このサイトで MCP から下書きを作ってよい投稿タイプと、その分類（選べる語の一覧 terms つき）・状態・書き込めるか（writable）、サイト管理者の制作方針（data.creation_policy：書き方・文字数・写真の並べ方など）を返す。記事はこの制作方針に従って書く。返事の meta.steps に、写真の登録を含む全部の手順がある。次に get-acf-schema を呼ぶ。',
+			'Start here（最初に呼ぶ。制作に入る前に必ず）。このサイトで MCP から下書きを作ってよい投稿タイプと、その分類（選べるカテゴリの一覧 terms つき）・状態・書き込めるか（writable）、サイト管理者の制作方針（data.creation_policy：書き方・文字数・写真の並べ方など）を返す。記事はこの制作方針に従って書く。返事の meta.steps に、写真の登録を含む全部の手順がある。次に get-acf-schema を呼ぶ。',
 			array(
 				'type'                 => 'object',
 				'additionalProperties' => false,
@@ -579,8 +579,8 @@ final class Abilities {
 		);
 		self::add(
 			self::ADD_TERM,
-			'分類の語を足す',
-			'Add a category / taxonomy term（分類の語を足す。エリアの地名など）。記事に合う語が list-post-types の terms にないときだけ使う（先に terms から探す。can_add_terms が true の分類だけ）。親子のある分類では、parent に親の語の id を入れる（一番上の見出しとして足すときは 0）。同じ親の下に同じ名前があれば、作らずにそれを返す。似た語があると TERM-002 で候補（similar_terms）が返るので、合う語を使うか、制作担当者に確かめてから new_anyway=true で送り直す。slug はほかの語に合わせて英小文字・数字・ハイフン（地名はローマ字。例：chuo）。返った term.id を create-draft の taxonomies か update-draft の changes（kind=taxonomy_terms）の term_ids に入れる。足した語は制作担当者への報告に書く。' . self::UNTRUSTED,
+			'カテゴリを足す',
+			'Add a category / taxonomy term（カテゴリを足す。エリアの地名など）。記事に合うカテゴリが list-post-types の terms にないときだけ使う（先に terms から探す。can_add_terms が true の分類だけ）。親子のある分類では、parent に親のカテゴリの id を入れる（一番上の見出しとして足すときは 0）。同じ親の下に同じ名前があれば、作らずにそれを返す。似たカテゴリがあると TERM-002 で候補（similar_terms）が返るので、合うカテゴリを使うか、制作担当者に確かめてから new_anyway=true で送り直す。slug はほかのカテゴリに合わせて英小文字・数字・ハイフン（地名はローマ字。例：chuo）。返った term.id を create-draft の taxonomies か update-draft の changes（kind=taxonomy_terms）の term_ids に入れる。足したカテゴリは制作担当者への報告に書く。' . self::UNTRUSTED,
 			array(
 				'type'                 => 'object',
 				'properties'           => array(
@@ -590,12 +590,12 @@ final class Abilities {
 						'type'        => 'string',
 						'minLength'   => 1,
 						'maxLength'   => TermService::NAME_MAX,
-						'description' => '語の名前（例：中央区）。ほかの語の書き方に合わせる。',
+						'description' => 'カテゴリの名前（例：中央区）。ほかのカテゴリの書き方に合わせる。',
 					),
 					'parent'     => array(
 						'type'        => 'integer',
 						'minimum'     => 0,
-						'description' => '親の語の id（list-post-types の terms の id）。一番上に足すとき・親子のない分類は 0 か省く。',
+						'description' => '親のカテゴリの id（list-post-types の terms の id）。一番上に足すとき・親子のない分類は 0 か省く。',
 					),
 					'slug'       => array(
 						'type'        => 'string',
@@ -605,7 +605,7 @@ final class Abilities {
 					),
 					'new_anyway' => array(
 						'type'        => 'boolean',
-						'description' => '似た語があっても足すとき（TERM-002 の候補を制作担当者に見せて、足すと決めたときだけ true）。',
+						'description' => '似たカテゴリがあっても足すとき（TERM-002 の候補を制作担当者に見せて、足すと決めたときだけ true）。',
 					),
 				),
 				'required'             => array( 'post_type', 'taxonomy', 'name' ),
@@ -1444,7 +1444,7 @@ final class Abilities {
 		if ( array() === $empty ) {
 			return array();
 		}
-		return array( '分類「' . implode( '」「', $empty ) . '」が空です（サイトの一覧や絞り込みに出にくくなります）。list-post-types の taxonomies の terms から、制作方針と記事に合う語を選んで、taxonomies（kind=taxonomy_terms）で付けてください。合う語がなければ、can_add_terms が true の分類は add-term で足せます（足せないときは制作担当者に聞いてください）。' );
+		return array( '分類「' . implode( '」「', $empty ) . '」が空です（サイトの一覧や絞り込みに出にくくなります）。list-post-types の taxonomies の terms から、制作方針と記事に合うカテゴリを選んで、taxonomies（kind=taxonomy_terms）で付けてください。合うカテゴリがなければ、can_add_terms が true の分類は add-term で足せます（足せないときは制作担当者に聞いてください）。' );
 	}
 
 	/**

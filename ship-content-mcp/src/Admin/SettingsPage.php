@@ -256,7 +256,7 @@ HTML;
 		self::checkbox_row( 'token_http', 'トークンを HTTP でも受け付ける', $s['token_http'], '公開前の確認用 URL（HTTP）で使うためです。HTTP ではトークンが暗号化されずに流れるので、公開するときはこのプラグインごと外してください（「接続」タブの「公開の前に片付ける」）。' );
 		echo '<tr><th scope="row"><label for="scm-max">写真の上限</label></th><td><input id="scm-max" type="number" name="media_max_mb" min="1" max="100" value="' . esc_attr( (string) $s['media_max_mb'] ) . '" class="small-text"> MB<p class="description">写真は JPEG・PNG・WebP だけ受け付けます（URL からの取得はしません）。</p></td></tr>';
 		self::checkbox_row( 'structure_strict', '入力欄が変わったら書き込みを止める', $s['structure_strict'], '「試験合格」「稼働」の投稿タイプで、ACF の入力欄の構造が、確かめた後に変わったら、確かめ直すまで AI の書き込みを止めます。切（初期）なら止めずに、AI と「診断」に知らせます（AI は保存のたびに今の構造で確かめるので、形の合わない値は入りません）。' );
-		self::checkbox_row( 'allow_add_terms', 'AI が分類の語を足せる', $s['allow_add_terms'], '記事に合う分類の語（エリアの地名など）がないとき、AI が語を足せます（見出しになる親の語も）。同じ語は作らず、似た語があれば AI が制作担当者に確かめます。公開されない分類（システムタグなど）には足しません。テーマによっては、記事が公開される前でもサイトの絞り込みに出ます（親の語は特に）。' );
+		self::checkbox_row( 'allow_add_terms', 'AI がカテゴリを足せる', $s['allow_add_terms'], '記事に合うカテゴリ（エリアの地名など）がないとき、AI がカテゴリを足せます（見出しになる親のカテゴリも）。同じカテゴリは作らず、似たカテゴリがあれば AI が制作担当者に確かめます。公開されない分類（システムタグなど）には足しません。テーマによっては、記事が公開される前でもサイトの絞り込みに出ます（親のカテゴリは特に）。' );
 		$mode = (string) ( $s['ai_policy_edit'] ?? 'types' );
 		echo '<tr><th scope="row">AI が制作方針を直せる場所</th><td><select name="ai_policy_edit">';
 		foreach ( array( 'off' => '直せない（管理画面だけ）', 'types' => '会社・サイト固有の情報と、投稿タイプごとの方針', 'all' => '上に加えて、サイト共通の方針も' ) as $v => $l ) {
@@ -1016,7 +1016,7 @@ HTML;
 		}
 	}
 
-	/** AI が足した分類の語（新しい順に10件。編集・削除の画面へのリンク）。 */
+	/** AI が足したカテゴリ（新しい順に10件。編集・削除の画面へのリンク）。 */
 	private static function added_terms_row(): void {
 		$terms = \ShipContentMcp\Content\TermService::recent( 10 );
 		if ( array() === $terms ) {
@@ -1030,7 +1030,7 @@ HTML;
 			$label = $t->name . '（' . ( $tax ? $tax->label : $t->taxonomy ) . ( $at > 0 ? '・' . wp_date( 'n/j G:i', $at ) : '' ) . '）';
 			$items[] = $link ? '<a href="' . esc_url( $link ) . '">' . esc_html( $label ) . '</a>' : esc_html( $label );
 		}
-		echo '<tr><th scope="row">AI が足した語</th><td><p>' . implode( '、', $items ) . '</p><p class="description">新しい順に10件。名前やスラッグを直す・消すときは、リンクから分類の画面を開いてください。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- 上で esc 済み
+		echo '<tr><th scope="row">AI が足したカテゴリ</th><td><p>' . implode( '、', $items ) . '</p><p class="description">新しい順に10件。名前やスラッグを直す・消すときは、リンクから分類の画面を開いてください。</p></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- 上で esc 済み
 	}
 
 	private static function checkbox_row( string $name, string $label, bool $checked, string $help ): void {

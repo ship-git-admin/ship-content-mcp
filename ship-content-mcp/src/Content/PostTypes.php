@@ -127,11 +127,11 @@ final class PostTypes {
 		return $out;
 	}
 
-	/** list-post-types で返す語の数の上限（分類ごと）。 */
+	/** list-post-types で返すカテゴリの数の上限（分類ごと）。 */
 	public const TERMS_MAX = 300;
 
 	/**
-	 * 分類と、選べる語の一覧（list-post-types の返事。AI が分類を付けられるように。0.9.12）。足せるか（can_add_terms。0.9.13）。
+	 * 分類と、選べるカテゴリの一覧（list-post-types の返事。AI が分類を付けられるように。0.9.12）。足せるか（can_add_terms。0.9.13）。
 	 *
 	 * @return list<array<string,mixed>>
 	 */
@@ -157,7 +157,7 @@ final class PostTypes {
 			}
 			$row['public'] = $tax ? (bool) $tax->public : false;
 			$row['terms']  = array_slice( $list, 0, self::TERMS_MAX );
-			// 合う語がないとき、AI が add-term で足せるか（0.9.13）。
+			// 合うカテゴリがないとき、AI が add-term で足せるか（0.9.13）。
 			$row['can_add_terms'] = $row['public'] && TermService::enabled() && self::writable( $post_type );
 			if ( count( $list ) > self::TERMS_MAX ) {
 				$row['terms_truncated'] = true;
