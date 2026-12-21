@@ -143,6 +143,45 @@ final class DraftReview {
 	}
 
 	/**
+	 * 画面に出る順の全文（0.9.63）。reading を1つの文章にし、見出し（セクションの名前）を変わり目にだけ入れる。
+	 * 短い値（表の行など）は「名前：値」、写真の説明は「（写真）」を付ける。AI が欄ごとの断片ではなく、ページとして通して読むため。
+	 *
+	 * @param list<array{where:string,text:string}> $reading
+	 */
+	public static function page_text( array $reading ): string {
+		$lines = array();
+		$prev  = null;
+		foreach ( $reading as $r ) {
+			$parts = explode( ' › ', (string) $r['where'] );
+			$last  = (string) preg_replace( '/（\d+番目）$/u', '', (string) array_pop( $parts ) );
+			$sec   = array();
+			$photo = false;
+			foreach ( $parts as $p ) {
+				$p = (string) preg_replace( '/（\d+番目）$/u', '', $p );
+				if ( preg_match( '/(?:ユニット|写真|画像|ギャラリー)/u', $p ) ) {
+					$photo = true;
+					continue;
+				}
+				$sec[] = $p;
+			}
+			$head = array() === $sec ? $last : end( $sec );
+			if ( $head !== $prev ) {
+				$lines[] = ( array() === $lines ? '' : "\n" ) . '【' . $head . '】';
+				$prev    = $head;
+			}
+			$t = (string) $r['text'];
+			if ( $photo ) {
+				$lines[] = '（写真）' . $t;
+			} elseif ( array() !== $sec && mb_strlen( $t ) <= 40 && false === mb_strpos( $t, '。' ) && false === mb_strpos( $t, "\n" ) ) {
+				$lines[] = $last . '：' . $t;
+			} else {
+				$lines[] = $t;
+			}
+		}
+		return implode( "\n", $lines );
+	}
+
+	/**
 	 * @param mixed                                   $v
 	 * @param list<string>                            $path
 	 * @param list<array{where:string,text:string}> $out
