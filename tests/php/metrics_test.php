@@ -1,0 +1,55 @@
+<?php
+/**
+ * 記事ごとの計測（0.9.67）：時間・離席・往復・混ざり・判定・外で変えた欄・CSV。WordPress は使わない。
+ *   php tests/php/metrics_test.php
+ */
+define( 'ABSPATH', __DIR__ . '/' );
+function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
+foreach ( array( 'Summary', 'Work', 'Viewer' ) as $f ) { require __DIR__ . '/../../ship-content-mcp/src/Metrics/' . $f . '.php'; }
+use ShipContentMcp\Metrics\Summary as S;
+use ShipContentMcp\Metrics\Viewer;
+use ShipContentMcp\Metrics\Work;
+
+$ok = 0; $ng = 0;
+function t( $name, $cond, $note = '' ) { global $ok, $ng; if ( $cond ) { $ok++; } else { $ng++; echo "NG: $name $note\n"; } }
+function r( $min, $event, $id = 0, $n = 0, $detail = '', $key = 'k1' ) { return array( 'at' => 1800000000 + (int) round( $min * 60 ), 'post_id' => $id, 'user_id' => 1, 'key_id' => $key, 'event' => $event, 'n' => $n, 'detail' => $detail ); }
+
+// 1本：方針 → 写真 → 作成 → 自分の見直し →（人の指示）→ 直し・記録 →（離席）→ 直し → 判定 → 公開
+$a = S::articles( array(
+	r( 0, 'list-post-types' ), r( 4, 'stage-photo' ), r( 12, 'create-draft', 5 ), r( 12.5, 'review-draft', 5 ), r( 14, 'update-draft', 5 ),
+	r( 24, 'update-draft', 5 ), r( 24.5, 'record-fix', 5, 2 ),
+	r( 200, 'get-post' ), r( 203, 'update-draft', 5 ), r( 204, 'record-verdict', 5, 0, 'minor' ), r( 210, 'record-verdict', 5, 0, 'as_is' ),
+	r( 230, 'outside', 5, 3, '', '' ), r( 231, 'publish', 5, 0, '', '' ),
+) )[5];
+t( '下書きまでの時間は、記事の番号がない呼び出しも入る', 12 * 60 === $a['draft_seconds'], (string) $a['draft_seconds'] );
+t( '離席（15分以上）は数えない', (int) ( 34.5 * 60 ) === $a['seconds'], (string) $a['seconds'] );
+t( '往復は2（自分の見直しは数えず、record-fix を二重に数えない）', 2 === $a['rounds'] && 3 === $a['saves'] && 2 === $a['fixes'], (string) $a['rounds'] );
+t( '判定は最初と最後', 'minor' === $a['first_verdict'] && 'as_is' === $a['verdict'] );
+t( '外で変えた欄と公開', 3 === $a['outside'] && 1 === $a['outside_times'] && $a['published'] > 0 && ! $a['mixed'] );
+
+// すぐ直しても、record-fix が付けば人の指示
+$b = S::articles( array( r( 0, 'create-draft', 6 ), r( 2, 'update-draft', 6 ), r( 2.2, 'record-fix', 6, 1 ) ) )[6];
+t( 'record-fix が付いた保存は1往復', 1 === $b['rounds'] );
+
+// 前の会話の残りは次の記事に入れない
+$c = S::articles( array( r( 0, 'list-post-types' ), r( 10, 'read-source' ), r( 100, 'list-post-types' ), r( 105, 'create-draft', 7 ) ) )[7];
+t( '新しい会話の前の残りは入れない', 300 === $c['seconds'] );
+
+// 同じトークンで行き来したら混ざりの印、別のトークンなら混ざらない、続けて2本は混ざらない
+$m = S::articles( array( r( 0, 'create-draft', 8 ), r( 1, 'create-draft', 9 ), r( 2, 'update-draft', 8 ) ) );
+t( '行き来は混ざり', $m[8]['mixed'] && $m[9]['mixed'] );
+$p = S::articles( array( r( 0, 'create-draft', 8 ), r( 1, 'create-draft', 9, 0, '', 'k2' ), r( 2, 'update-draft', 8 ), r( 3, 'update-draft', 9, 0, '', 'k2' ) ) );
+t( '別のトークンは混ざらない', ! $p[8]['mixed'] && ! $p[9]['mixed'] && 120 === $p[8]['seconds'] && 120 === $p[9]['seconds'] );
+$q = S::articles( array( r( 0, 'create-draft', 8 ), r( 1, 'update-draft', 8 ), r( 5, 'create-draft', 9 ) ) );
+t( '続けて2本は混ざらない', ! $q[8]['mixed'] && ! $q[9]['mixed'] );
+t( 'この版より前に作った記事は出さない', array() === S::articles( array( r( 0, 'update-draft', 3 ), r( 1, 'publish', 3 ) ) ) );
+
+$g = S::months( $m + array( 5 => $a ), static fn( $t ) => '2027-01' );
+t( '月の平均は混ざった時間を除く', 3 === $g['2027-01']['count'] && (float) $a['seconds'] === (float) $g['2027-01']['seconds'] && 1 === $g['2027-01']['verdicts']['minor'] && 2 === $g['2027-01']['no_outside'] );
+
+t( '改行の違い・空と0は同じ値', Work::mark( "あ\r\nい" ) === Work::mark( "あ\nい\n" ) && '' === Work::mark( '0' ) && '' === Work::mark( null ) && '' !== Work::mark( 'あ' ) );
+t( '変わった欄だけ数える', array( 'b', 'c' ) === Work::changed( array( 'a' => '1', 'b' => '2' ), array( 'a' => '1', 'b' => '3', 'c' => '4' ) ) );
+t( 'CSV で式にならない', "'=1+1" === Viewer::csv_cell( '=1+1' ) && 'あ' === Viewer::csv_cell( 'あ' ) );
+
+echo ( 0 === $ng ? 'OK' : 'NG' ) . " $ok/" . ( $ok + $ng ) . "\n";
+exit( $ng ? 1 : 0 );

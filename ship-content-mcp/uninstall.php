@@ -15,7 +15,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 
 global $wpdb;
 
-foreach ( array( 'keys', 'nonces', 'log', 'idem', 'uploads', 'chunks', 'oauth_clients', 'oauth_tokens' ) as $ship_content_mcp_table ) {
+foreach ( array( 'keys', 'nonces', 'log', 'work', 'idem', 'uploads', 'chunks', 'oauth_clients', 'oauth_tokens' ) as $ship_content_mcp_table ) {
 	$wpdb->query( 'DROP TABLE IF EXISTS `' . esc_sql( $wpdb->prefix . 'ship_content_mcp_' . $ship_content_mcp_table ) . '`' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.SchemaChange
 }
 

@@ -5,6 +5,7 @@
  * - 表：トークン（keys）・操作の記録・二重送信の防止（idempotency）・写真の分割転送
  * - ロール：Content MCP Operator（read と専用の権限だけ）
  * - 設定・制作方針は、すでにあれば変えない（更新で消さない）
+ * - DB の版 7（0.9.67）：記事ごとの計測のもとになる表（work）
  * - DB の版 6（0.9.36）：つなぎ方をトークンだけにした。OAuth の表・使い捨て番号の表・サイトの鍵を消し、トークンでない行（端末の鍵・招待コード・許可した接続）を止める
  *
  * @package ShipContentMcp
@@ -111,6 +112,21 @@ final class Installer {
   PRIMARY KEY  (id),
   KEY created_at (created_at),
   KEY user_id (user_id)
+) {$charset};"
+		);
+		$work = self::table( 'work' );
+		dbDelta(
+			"CREATE TABLE {$work} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  at int(10) unsigned NOT NULL,
+  post_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  key_id varchar(40) NOT NULL DEFAULT '',
+  event varchar(40) NOT NULL DEFAULT '',
+  n int(10) unsigned NOT NULL DEFAULT 0,
+  detail varchar(40) NOT NULL DEFAULT '',
+  PRIMARY KEY  (id),
+  KEY at (at)
 ) {$charset};"
 		);
 		self::create_idem_table( $idem, $charset );

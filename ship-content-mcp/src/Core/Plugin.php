@@ -23,6 +23,7 @@ final class Plugin {
 		\ShipContentMcp\Security\TokenAuth::hooks();
 		\ShipContentMcp\Media\UploadEndpoint::hooks();
 		\ShipContentMcp\MCP\MoreImages::hooks();
+		\ShipContentMcp\Metrics\Work::hooks();
 
 		if ( function_exists( 'wp_register_ability' ) ) {
 			add_action( 'wp_abilities_api_categories_init', array( Abilities::class, 'register_category' ) );
@@ -40,6 +41,7 @@ final class Plugin {
 		if ( is_admin() ) {
 			SettingsPage::hooks();
 			\ShipContentMcp\Admin\DesktopExtension::hooks();
+			\ShipContentMcp\Metrics\Viewer::hooks();
 		}
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {

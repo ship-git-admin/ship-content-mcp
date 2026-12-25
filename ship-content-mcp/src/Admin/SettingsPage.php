@@ -20,6 +20,7 @@ use ShipContentMcp\Core\Plugin;
 use ShipContentMcp\Core\Settings;
 use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\MCP\Server;
+use ShipContentMcp\Metrics\Viewer;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Policy\Lessons;
 use ShipContentMcp\Policy\References;
@@ -80,13 +81,18 @@ final class SettingsPage {
 			wp_die( esc_html__( 'この画面を開く権限がありません。' ) );
 		}
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( ! isset( self::TABS[ $tab ] ) ) {
+		// 計測は閲覧キーを持つ人だけ。開くまでタブに出さない（0.9.67）。
+		$tabs = self::TABS;
+		if ( Viewer::unlocked() || ( 'metrics' === $tab && Viewer::available() ) ) {
+			$tabs['metrics'] = '計測';
+		}
+		if ( ! isset( $tabs[ $tab ] ) ) {
 			$tab = 'settings';
 		}
 		echo '<div class="wrap"><h1>Ship Content MCP</h1>';
 		self::notice();
 		echo '<nav class="nav-tab-wrapper">';
-		foreach ( self::TABS as $key => $label ) {
+		foreach ( $tabs as $key => $label ) {
 			$url = admin_url( 'options-general.php?page=' . self::SLUG . '&tab=' . $key );
 			echo '<a class="nav-tab' . ( $key === $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
 		}
@@ -99,6 +105,7 @@ final class SettingsPage {
 			'keys'        => self::tab_keys(),
 			'diagnostics' => self::tab_diagnostics(),
 			'log'         => self::tab_log(),
+			'metrics'     => Viewer::render(),
 			'help'        => HelpPage::render( 'admin' ),
 			'help_pm'     => HelpPage::render( 'pm' ),
 			default       => self::tab_settings(),

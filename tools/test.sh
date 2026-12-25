@@ -42,6 +42,9 @@ echo "== 学んだルール（直しの記録・候補・選び方・字数の�
 echo "== 制作方針を行ごとに直す（update-policy）"
 "$PHP" tests/php/policy_edit_test.php | tail -1
 
+echo "== 記事ごとの計測（時間・往復・混ざり・外で変えた欄）"
+"$PHP" tests/php/metrics_test.php | tail -1
+
 echo "== 参考の記事（読み分け・選び方・同じ言い回しと参考の記事にしかない言葉）"
 "$PHP" tests/php/reference_test.php | tail -1
 

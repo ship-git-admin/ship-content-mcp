@@ -23,6 +23,9 @@ use ShipContentMcp\MCP\Abilities;
 use ShipContentMcp\Media\PhotoGeometry;
 use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
+use ShipContentMcp\Metrics\Summary;
+use ShipContentMcp\Metrics\Viewer;
+use ShipContentMcp\Metrics\Work;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Policy\References;
 use ShipContentMcp\Security\AccessGate;
@@ -380,6 +383,43 @@ final class Command {
 	}
 
 	/**
+	 * 記事ごとの計測（0.9.67）：閲覧キーを決める・外す・数え直す。
+	 *
+	 * ## OPTIONS
+	 *
+	 * <action>
+	 * : set-key（閲覧キーを標準入力から読む。サイトにはハッシュだけを置く）・clear-key（画面をなくす）・status・reset（記録を全部消して数え直す。コピーして作ったサイトで使う）
+	 *
+	 * [--yes]
+	 * : reset のとき：確認なしで行う
+	 *
+	 * @param list<string>          $args
+	 * @param array<string,string>  $assoc
+	 */
+	public function metrics( array $args, array $assoc ): void {
+		switch ( $args[0] ?? '' ) {
+			case 'set-key':
+				if ( ! Viewer::set_key( trim( (string) stream_get_contents( STDIN ) ) ) ) {
+					\WP_CLI::error( '閲覧キーは' . Viewer::MIN_KEY . '字以上にしてください（標準入力で渡す）' );
+				}
+				\WP_CLI::success( '閲覧キーを決めました：' . admin_url( 'options-general.php?page=ship-content-mcp&tab=metrics' ) );
+				return;
+			case 'clear-key':
+				delete_option( Viewer::OPTION );
+				\WP_CLI::success( '閲覧キーを外しました（計測の画面は出ません。記録は続きます）' );
+				return;
+			case 'status':
+				\WP_CLI::log( '閲覧キー：' . ( Viewer::available() ? 'あり' : 'なし' ) . ' / 記録：' . count( Work::rows() ) . '件' );
+				return;
+			case 'reset':
+				\WP_CLI::confirm( '計測の記録を全部消します。よろしいですか？', $assoc );
+				\WP_CLI::success( Work::reset() . '件を消しました' );
+				return;
+		}
+		\WP_CLI::error( 'set-key・clear-key・status・reset のどれかを指定してください' );
+	}
+
+	/**
 	 * 公開の前に片付ける：発行したトークン・鍵をすべて止め、MCP を止める。そのあとプラグインを削除する（wp plugin delete ship-content-mcp mcp-adapter --deactivate）。
 	 *
 	 * ## OPTIONS
@@ -629,7 +669,7 @@ final class Command {
 		}
 		$this->check(
 			'T30 古いつなぎ方（OAuth・署名・接続コード）の部品・窓口・表・設定がない',
-			array() === $old_classes && array() === $old_routes && array() === $old_tables && false === get_option( 'ship_content_mcp_site_key' ) && ! array_key_exists( 'auth_oauth', $settings ) && ! array_key_exists( 'auth_signature', $settings ) && ! array_key_exists( 'auth_app_password', $settings ) && 6 === (int) get_option( Consts::OPTION_DB_VERSION ),
+			array() === $old_classes && array() === $old_routes && array() === $old_tables && false === get_option( 'ship_content_mcp_site_key' ) && ! array_key_exists( 'auth_oauth', $settings ) && ! array_key_exists( 'auth_signature', $settings ) && ! array_key_exists( 'auth_app_password', $settings ) && Consts::DB_VERSION === (int) get_option( Consts::OPTION_DB_VERSION ),
 			implode( ',', array_merge( $old_classes, $old_routes, $old_tables ) )
 		);
 		$kt         = \ShipContentMcp\Core\Installer::table( 'keys' );
@@ -847,7 +887,7 @@ final class Command {
 		$t_pg = Abilities::photo_guide( 12 );
 		$this->check(
 			'T78 気をつける言葉・大げさな言葉（お客様の声は見ない）・青空は初期は「しない」・報告の項目',
-			1 === count( $t_ex ) && 1 === count( $t_cw ) && is_string( $t_pg['sky_and_wires'] ) && is_array( Abilities::photo_guide( 12, true )['sky_and_wires'] ) && 8 === count( Abilities::REPORT ) && ! in_array( 'ship-content/import-image-url', Abilities::TOOLS, true ),
+			1 === count( $t_ex ) && 1 === count( $t_cw ) && is_string( $t_pg['sky_and_wires'] ) && is_array( Abilities::photo_guide( 12, true )['sky_and_wires'] ) && 9 === count( Abilities::REPORT ) && ! in_array( 'ship-content/import-image-url', Abilities::TOOLS, true ),
 			'このサイトの方針：気をつける言葉 ' . count( Policies::caution_words() ) . ' 語・青空 ' . ( Policies::sky_enabled() ? 'する' : 'しない' )
 		);
 		$t_webp = '';
@@ -1082,6 +1122,18 @@ final class Command {
 			in_array( Abilities::UPDATE_POLICY, Abilities::TOOLS, true ) && $t_v0 === Policies::version()
 			&& ( ( false === ( $t_dr['data']['saved'] ?? null ) && 16 === strlen( (string) ( $t_dr['data']['confirm_token'] ?? '' ) ) && 'POLICY-004' === $t_pe ) || ( 'off' === Settings::get()['ai_policy_edit'] && 'POLICY-003' === $t_pe ) ),
 			'mode ' . Settings::get()['ai_policy_edit'] . ' / ' . $t_pe
+		);
+
+		// --- 記事ごとの計測（0.9.67） ---
+		global $wpdb;
+		$t_wt = \ShipContentMcp\Core\Installer::table( 'work' );
+		$t_wr = static fn( int $at, string $e, int $id = 0 ) => array( 'at' => $at, 'post_id' => $id, 'user_id' => 1, 'key_id' => 'k', 'event' => $e, 'n' => 1, 'detail' => '' );
+		$t_wa = Summary::articles( array( $t_wr( 1000, 'list-post-types' ), $t_wr( 1600, 'create-draft', 7 ), $t_wr( 1660, 'update-draft', 7 ), $t_wr( 9000, 'update-draft', 7 ) ) )[7] ?? array();
+		$this->check(
+			'T89 計測：表がある・離席を数えず、自分の見直しを往復に数えない・閲覧キーなしでは開かない（0.9.67）',
+			$t_wt === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $t_wt ) ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			&& 660 === ( $t_wa['seconds'] ?? 0 ) && 1 === ( $t_wa['rounds'] ?? 0 ) && 2 === ( $t_wa['saves'] ?? 0 ) && ! Viewer::unlocked(),
+			'key ' . ( Viewer::available() ? 'set' : 'none' ) . ' / rows ' . count( Work::rows() )
 		);
 
 		// --- IP ---
