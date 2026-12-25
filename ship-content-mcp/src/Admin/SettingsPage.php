@@ -44,6 +44,7 @@ final class SettingsPage {
 		'keys'        => '接続',
 		'diagnostics' => '診断',
 		'log'         => '記録',
+		'metrics'     => '計測',
 		'help'        => '使い方（管理者向け）',
 		'help_pm'     => '使い方（制作担当者向け）',
 	);
@@ -81,18 +82,13 @@ final class SettingsPage {
 			wp_die( esc_html__( 'この画面を開く権限がありません。' ) );
 		}
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		// 計測は閲覧キーを持つ人だけ。開くまでタブに出さない（0.9.67）。
-		$tabs = self::TABS;
-		if ( Viewer::unlocked() || ( 'metrics' === $tab && Viewer::available() ) ) {
-			$tabs['metrics'] = '計測';
-		}
-		if ( ! isset( $tabs[ $tab ] ) ) {
+		if ( ! isset( self::TABS[ $tab ] ) ) {
 			$tab = 'settings';
 		}
 		echo '<div class="wrap"><h1>Ship Content MCP</h1>';
 		self::notice();
 		echo '<nav class="nav-tab-wrapper">';
-		foreach ( $tabs as $key => $label ) {
+		foreach ( self::TABS as $key => $label ) {
 			$url = admin_url( 'options-general.php?page=' . self::SLUG . '&tab=' . $key );
 			echo '<a class="nav-tab' . ( $key === $tab ? ' nav-tab-active' : '' ) . '" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
 		}

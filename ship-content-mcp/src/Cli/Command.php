@@ -24,7 +24,6 @@ use ShipContentMcp\Media\PhotoGeometry;
 use ShipContentMcp\Media\PhotoStage;
 use ShipContentMcp\Media\UploadService;
 use ShipContentMcp\Metrics\Summary;
-use ShipContentMcp\Metrics\Viewer;
 use ShipContentMcp\Metrics\Work;
 use ShipContentMcp\Policy\Policies;
 use ShipContentMcp\Policy\References;
@@ -383,12 +382,12 @@ final class Command {
 	}
 
 	/**
-	 * 記事ごとの計測（0.9.67）：閲覧キーを決める・外す・数え直す。
+	 * 記事ごとの計測（0.9.67）：記録の数を見る・数え直す。
 	 *
 	 * ## OPTIONS
 	 *
 	 * <action>
-	 * : set-key（閲覧キーを標準入力から読む。サイトにはハッシュだけを置く）・clear-key（画面をなくす）・status・reset（記録を全部消して数え直す。コピーして作ったサイトで使う）
+	 * : status・reset（記録を全部消して数え直す。コピーして作ったサイトで使う）
 	 *
 	 * [--yes]
 	 * : reset のとき：確認なしで行う
@@ -398,25 +397,15 @@ final class Command {
 	 */
 	public function metrics( array $args, array $assoc ): void {
 		switch ( $args[0] ?? '' ) {
-			case 'set-key':
-				if ( ! Viewer::set_key( trim( (string) stream_get_contents( STDIN ) ) ) ) {
-					\WP_CLI::error( '閲覧キーは' . Viewer::MIN_KEY . '字以上にしてください（標準入力で渡す）' );
-				}
-				\WP_CLI::success( '閲覧キーを決めました：' . admin_url( 'options-general.php?page=ship-content-mcp&tab=metrics' ) );
-				return;
-			case 'clear-key':
-				delete_option( Viewer::OPTION );
-				\WP_CLI::success( '閲覧キーを外しました（計測の画面は出ません。記録は続きます）' );
-				return;
 			case 'status':
-				\WP_CLI::log( '閲覧キー：' . ( Viewer::available() ? 'あり' : 'なし' ) . ' / 記録：' . count( Work::rows() ) . '件' );
+				\WP_CLI::log( '記録：' . count( Work::rows() ) . '件' );
 				return;
 			case 'reset':
 				\WP_CLI::confirm( '計測の記録を全部消します。よろしいですか？', $assoc );
 				\WP_CLI::success( Work::reset() . '件を消しました' );
 				return;
 		}
-		\WP_CLI::error( 'set-key・clear-key・status・reset のどれかを指定してください' );
+		\WP_CLI::error( 'status か reset を指定してください' );
 	}
 
 	/**
@@ -1130,10 +1119,10 @@ final class Command {
 		$t_wr = static fn( int $at, string $e, int $id = 0 ) => array( 'at' => $at, 'post_id' => $id, 'user_id' => 1, 'key_id' => 'k', 'event' => $e, 'n' => 1, 'detail' => '' );
 		$t_wa = Summary::articles( array( $t_wr( 1000, 'list-post-types' ), $t_wr( 1600, 'create-draft', 7 ), $t_wr( 1660, 'update-draft', 7 ), $t_wr( 9000, 'update-draft', 7 ) ) )[7] ?? array();
 		$this->check(
-			'T89 計測：表がある・離席を数えず、自分の見直しを往復に数えない・閲覧キーなしでは開かない（0.9.67）',
+			'T89 計測：表がある・離席を数えず、自分の見直しを往復に数えない（0.9.67）',
 			$t_wt === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $t_wt ) ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			&& 660 === ( $t_wa['seconds'] ?? 0 ) && 1 === ( $t_wa['rounds'] ?? 0 ) && 2 === ( $t_wa['saves'] ?? 0 ) && ! Viewer::unlocked(),
-			'key ' . ( Viewer::available() ? 'set' : 'none' ) . ' / rows ' . count( Work::rows() )
+			&& 660 === ( $t_wa['seconds'] ?? 0 ) && 1 === ( $t_wa['rounds'] ?? 0 ) && 2 === ( $t_wa['saves'] ?? 0 ),
+			'rows ' . count( Work::rows() )
 		);
 
 		// --- IP ---
