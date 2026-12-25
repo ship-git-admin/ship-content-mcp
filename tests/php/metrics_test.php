@@ -5,9 +5,9 @@
  */
 define( 'ABSPATH', __DIR__ . '/' );
 function wp_json_encode( $v, $f = 0 ) { return json_encode( $v, $f ); }
-foreach ( array( 'Summary', 'Work', 'Viewer' ) as $f ) { require __DIR__ . '/../../ship-content-mcp/src/Metrics/' . $f . '.php'; }
+foreach ( array( 'Summary', 'Work', 'Xlsx' ) as $f ) { require __DIR__ . '/../../ship-content-mcp/src/Metrics/' . $f . '.php'; }
 use ShipContentMcp\Metrics\Summary as S;
-use ShipContentMcp\Metrics\Viewer;
+use ShipContentMcp\Metrics\Xlsx;
 use ShipContentMcp\Metrics\Work;
 
 $ok = 0; $ng = 0;
@@ -49,7 +49,15 @@ t( '月の平均は混ざった時間を除く', 3 === $g['2027-01']['count'] &&
 
 t( '改行の違い・空と0は同じ値', Work::mark( "あ\r\nい" ) === Work::mark( "あ\nい\n" ) && '' === Work::mark( '0' ) && '' === Work::mark( null ) && '' !== Work::mark( 'あ' ) );
 t( '変わった欄だけ数える', array( 'b', 'c' ) === Work::changed( array( 'a' => '1', 'b' => '2' ), array( 'a' => '1', 'b' => '3', 'c' => '4' ) ) );
-t( 'CSV で式にならない', "'=1+1" === Viewer::csv_cell( '=1+1' ) && 'あ' === Viewer::csv_cell( 'あ' ) );
+// Excel：形が正しい XML で、数・日時・文字（式にならない）を分けて入れる
+$f = tempnam( sys_get_temp_dir(), 'x' );
+$w = Xlsx::write( $f, array( '月ごと' => array( array( '見出し', '数' ), array( "=1+1 <&\"'\x01", 12 ), array( new DateTimeImmutable( '2027-01-12 09:30', new DateTimeZone( 'Asia/Tokyo' ) ), 1.5 ) ), '空' => array( array( '見出し' ) ) ) );
+$z = new ZipArchive(); $z->open( $f ); $bad = 0;
+for ( $i = 0; $i < $z->numFiles; $i++ ) { $bad += false === @simplexml_load_string( $z->getFromIndex( $i ) ) ? 1 : 0; }
+$x = (string) $z->getFromName( 'xl/worksheets/sheet1.xml' ); $z->close(); unlink( $f );
+t( 'Excel の中身がすべて正しい XML', $w && 0 === $bad );
+t( 'Excel の値：文字・数・日時', str_contains( $x, '>=1+1 &lt;&amp;&quot;&#039;</t>' ) || str_contains( $x, '>=1+1 &lt;&amp;&quot;&apos;</t>' ), $x );
+t( 'Excel の日時はその土地の時刻', str_contains( $x, '<v>46399.3958333333</v>' ) && ! str_contains( $x, '<f>' ) && str_contains( $x, '<v>12</v>' ), $x );
 
 echo ( 0 === $ng ? 'OK' : 'NG' ) . " $ok/" . ( $ok + $ng ) . "\n";
 exit( $ng ? 1 : 0 );
