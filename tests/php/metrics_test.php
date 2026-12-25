@@ -44,7 +44,20 @@ $q = S::articles( array( r( 0, 'create-draft', 8 ), r( 1, 'update-draft', 8 ), r
 t( '続けて2本は混ざらない', ! $q[8]['mixed'] && ! $q[9]['mixed'] );
 t( 'この版より前に作った記事は出さない', array() === S::articles( array( r( 0, 'update-draft', 3 ), r( 1, 'publish', 3 ) ) ) );
 
-$g = S::months( $m + array( 5 => $a ), static fn( $t ) => '2027-01' );
+// 人の時間（推定）：一段落してから次に呼ぶまで
+$h = S::articles( array(
+	r( 0, 'create-draft', 5 ), r( 1, 'review-draft', 5 ), r( 3, 'update-draft', 5 ), r( 3.5, 'review-draft', 5 ), // 自分の見直し（人なし）
+	r( 11.5, 'get-post' ), r( 14.5, 'update-draft', 5 ), r( 15, 'record-fix', 5, 1 ),                               // 人 8分 → AI 3分
+	r( 17, 'get-post' ), r( 18, 'update-draft', 5 ), r( 18.5, 'record-fix', 5, 1 ),                               // 人 2分（すぐの指示も record-fix で分かる）
+	r( 22.5, 'record-verdict', 5, 0, 'as_is' ),                                                                    // 人 4分
+	r( 60, 'get-post' ), r( 62, 'update-draft', 5 ),                                                               // 離席は人にも入れない
+) )[5];
+t( '人の時間は 8+2+4 分', 14 * 60 === $h['human'], (string) ( $h['human'] / 60 ) );
+t( '合計は人と AI の和（離席を除く）', (int) ( 24.5 * 60 ) === $h['seconds'], (string) ( $h['seconds'] / 60 ) );
+$n = S::articles( array( r( 0, 'create-draft', 5 ), r( 1, 'review-draft', 5 ), r( 11, 'list-post-types' ), r( 15, 'create-draft', 6 ) ) );
+t( '記事と記事の間の時間は次の記事に入れない', 240 === $n[6]['seconds'] && 0 === $n[6]['human'] && 60 === $n[5]['seconds'] );
+
+$g = S::groups( $m + array( 5 => $a ), static fn( $x ) => '2027-01' );
 t( '月の平均は混ざった時間を除く', 3 === $g['2027-01']['count'] && (float) $a['seconds'] === (float) $g['2027-01']['seconds'] && 1 === $g['2027-01']['verdicts']['minor'] && 2 === $g['2027-01']['no_outside'] );
 
 t( '改行の違い・空と0は同じ値', Work::mark( "あ\r\nい" ) === Work::mark( "あ\nい\n" ) && '' === Work::mark( '0' ) && '' === Work::mark( null ) && '' !== Work::mark( 'あ' ) );

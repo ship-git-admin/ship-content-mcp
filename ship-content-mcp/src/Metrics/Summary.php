@@ -7,6 +7,8 @@
  *   方針・元の記事・写真など、記事の番号が付かない呼び出しの時間は、次に保存・見直しをした記事に入れる。
  * - やり取りの往復（目安）：下書きができた後、ROUND_GAP 秒以上空いてからの保存、または直しの記録（record-fix）が付いた保存を1往復と数える。
  *   AI が自分で見直して続けて保存した分は数えない。
+ * - 人の時間（推定。0.9.70）：AI の作業が一段落（保存・見直し・記録）してから、次にツールを呼ぶまでの空き。
+ *   その後が、往復の保存・判定・ROUND_GAP 秒以上の空きのときだけ人の時間とし、残りを AI の時間とする。
  *
  * @package ShipContentMcp
  */
@@ -41,9 +43,20 @@ final class Summary {
 					'pending' => 0,
 					'seen'    => array(),
 					'last'    => 0,
+					'rest'    => false, // 一段落した直後か
+					'lead'    => 0,     // 一段落してから次に呼ぶまでの秒数
 				);
 				$gap = max( 0, $at - $s['at'] );
-				if ( $gap < self::IDLE ) {
+				if ( $s['rest'] ) {
+					$s['lead'] = $gap < self::IDLE ? $gap : 0;
+				}
+				$fresh     = $s['rest'] && 'list-post-types' === $event;
+				$s['rest'] = false;
+				if ( $fresh ) {
+					// 前の記事が一段落した後の、新しい会話。間の時間は次の記事に入れない。
+					$s['pending'] = 0;
+					$s['lead']    = 0;
+				} elseif ( $gap < self::IDLE ) {
 					$s['pending'] += $gap;
 				} else {
 					$s['seen'] = array();
@@ -61,6 +74,7 @@ final class Summary {
 						'created'       => $at,
 						'draft_seconds' => $s['pending'],
 						'seconds'       => 0,
+						'human'         => 0,
 						'saves'         => 0,
 						'rounds'        => 0,
 						'fixes'         => 0,
@@ -72,6 +86,7 @@ final class Summary {
 						'mixed'         => false,
 						'_last'         => $at,
 						'_counted'      => true,
+						'_lead'         => 0,
 					);
 				}
 				if ( $id > 0 ) {
@@ -79,6 +94,9 @@ final class Summary {
 						$out[ $id ]['seconds'] += $s['pending'];
 					}
 					$s['pending'] = 0;
+					$lead         = $s['last'] === $id ? $s['lead'] : 0;
+					$s['rest']    = true;
+					$s['lead']    = 0;
 					if ( $s['last'] !== $id && isset( $s['seen'][ $id ] ) ) {
 						// 同じトークンで、続けて別の記事と行き来している：時間が混ざる。
 						foreach ( array( $id, $s['last'] ) as $m ) {
@@ -101,15 +119,24 @@ final class Summary {
 					++$a['saves'];
 					$a['_counted'] = $at - $a['_last'] >= self::ROUND_GAP;
 					$a['rounds']  += $a['_counted'] ? 1 : 0;
+					$by_human      = $a['_counted'] || $lead >= self::ROUND_GAP;
+					$a['human']   += $by_human ? $lead : 0;
+					$a['_lead']    = $by_human ? 0 : $lead; // すぐ後に record-fix が付けば、人の時間に移す。
 					break;
 				case 'record-fix':
 					$a['fixes'] += (int) $r['n'];
 					if ( ! $a['_counted'] ) {
 						++$a['rounds'];
+						$a['human']   += $a['_lead'];
 						$a['_counted'] = true;
+						$a['_lead']    = 0;
 					}
 					break;
+				case 'review-draft':
+					$a['human'] += $lead >= self::ROUND_GAP ? $lead : 0;
+					break;
 				case 'record-verdict':
+					$a['human']  += $lead;
 					$a['verdict'] = (string) $r['detail'];
 					if ( '' === $a['first_verdict'] ) {
 						$a['first_verdict'] = $a['verdict'];
@@ -129,24 +156,23 @@ final class Summary {
 			unset( $a );
 		}
 		foreach ( $out as &$a ) {
-			unset( $a['_last'], $a['_counted'] );
+			unset( $a['_last'], $a['_counted'], $a['_lead'] );
 		}
 		return $out;
 	}
 
 	/**
-	 * 月ごとの平均（時間は、ほかの記事と混ざったものを除く）。
+	 * 月・担当ごとの平均（時間は、ほかの記事と混ざったものを除く）。
 	 *
 	 * @param array<int,array<string,mixed>> $articles
-	 * @param callable                       $month function(int $time): string
+	 * @param callable                       $by function(array $article): string まとめる名前
 	 * @return array<string,array<string,mixed>>
 	 */
-	public static function months( array $articles, callable $month ): array {
+	public static function groups( array $articles, callable $by ): array {
 		$g = array();
 		foreach ( $articles as $a ) {
-			$g[ $month( (int) $a['created'] ) ][] = $a;
+			$g[ $by( $a ) ][] = $a;
 		}
-		krsort( $g );
 		$avg = static fn( array $v ) => array() === $v ? null : array_sum( $v ) / count( $v );
 		$out = array();
 		foreach ( $g as $m => $list ) {
@@ -156,9 +182,11 @@ final class Summary {
 					++$verdicts[ $a['first_verdict'] ];
 				}
 			}
+			$clean     = array_filter( $list, static fn( $a ) => ! $a['mixed'] );
 			$out[ $m ] = array(
 				'count'      => count( $list ),
-				'seconds'    => $avg( array_column( array_filter( $list, static fn( $a ) => ! $a['mixed'] ), 'seconds' ) ),
+				'seconds'    => $avg( array_column( $clean, 'seconds' ) ),
+				'human'      => $avg( array_column( $clean, 'human' ) ),
 				'rounds'     => $avg( array_column( $list, 'rounds' ) ),
 				'no_outside' => count( array_filter( $list, static fn( $a ) => 0 === $a['outside'] ) ),
 				'verdicts'   => $verdicts,
